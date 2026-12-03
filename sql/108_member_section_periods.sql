@@ -59,16 +59,16 @@ SELECT m.`id`,
            WHEN m.`age_group` = '7_13'    THEN 'ህጻናት'
            WHEN m.`age_group` = '14_17'   THEN 'ማዕከላዊያን'
            WHEN m.`age_group` IN ('18_plus','18+') THEN 'ወጣቶች'
-           WHEN m.`current_section` IN ('ህጻናት','ህፃናት','ልጆች') THEN 'ህጻናት'
-           WHEN m.`current_section` IN ('ማዕከላዊያን','ማዕከላዊ','ማእከላዊ','ማእከላዊያን') THEN 'ማዕከላዊያን'
-           WHEN m.`current_section` IN ('ወጣቶች','ወጣት','ወጣቶ','ሰበከላ','parish') THEN 'ወጣቶች'
+           WHEN m.`current_section` IN ('ህጻናት','ህፃናት','ልጆች','children','Children','ህጻናት (A)','A') THEN 'ህጻናት'
+           WHEN m.`current_section` IN ('ማዕከላዊያን','ማዕከላዊ','ማእከላዊ','ማእከላዊያን','middle','Middle','intermediate','Intermediate','ማዕከላዊያን (B)','B') THEN 'ማዕከላዊያን'
+           WHEN m.`current_section` IN ('ወጣቶች','ወጣት','ወጣቶ','ሰበከላ','parish','Parish','youth','Youth','ወጣቶች (C)') THEN 'ወጣቶች'
            ELSE NULL
        END AS section_name,
        CASE
            WHEN m.`age_group` IN ('7_13','14_17','18_plus') THEN m.`age_group`
-           WHEN m.`current_section` IN ('ህጻናት','ህፃናት','ልጆች') THEN '7_13'
-           WHEN m.`current_section` IN ('ማዕከላዊያን','ማዕከላዊ','ማእከላዊ','ማእከላዊያን') THEN '14_17'
-           WHEN m.`current_section` IN ('ወጣቶች','ወጣት','ወጣቶ','ሰበከላ','parish') THEN '18_plus'
+           WHEN m.`current_section` IN ('ህጻናት','ህፃናት','ልጆች','children','Children','ህጻናት (A)','A') THEN '7_13'
+           WHEN m.`current_section` IN ('ማዕከላዊያን','ማዕከላዊ','ማእከላዊ','ማእከላዊያን','middle','Middle','intermediate','Intermediate','ማዕከላዊያን (B)','B') THEN '14_17'
+           WHEN m.`current_section` IN ('ወጣቶች','ወጣት','ወጣቶ','ሰበከላ','parish','Parish','youth','Youth','ወጣቶች (C)') THEN '18_plus'
            ELSE NULL
        END AS age_group_code,
        CASE
@@ -81,9 +81,11 @@ FROM `members` m
 WHERE m.`status` = 'active'
   AND (
         m.`age_group` IN ('7_13','14_17','18_plus','18+')
-     OR m.`current_section` IN ('ህጻናት','ህፃናት','ልጆች',
-                                'ማዕከላዊያን','ማዕከላዊ','ማእከላዊ','ማእከላዊያን',
-                                'ወጣቶች','ወጣት','ወጣቶ','ሰበከላ','parish')
+     OR m.`current_section` IN ('ህጻናት','ህፃናት','ልጆች','children','Children','ህጻናት (A)','A',
+                                'ማዕከላዊያን','ማዕከላዊ','ማእከላዊ','ማእከላዊያን','middle','Middle',
+                                'intermediate','Intermediate','ማዕከላዊያን (B)','B',
+                                'ወጣቶች','ወጣት','ወጣቶ','ሰበከላ','parish','Parish',
+                                'youth','Youth','ወጣቶች (C)')
   )
   AND NOT EXISTS (
         SELECT 1 FROM `member_section_periods` p WHERE p.`member_id` = m.`id`

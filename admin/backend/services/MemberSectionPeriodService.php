@@ -232,8 +232,13 @@ final class MemberSectionPeriodService
             || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/', $dateExpr)) {
             return '';
         }
+        // Canonicalise the stored period name through the SAME alias map the
+        // live query uses, and return a real NULL (not the '—' sentinel) when
+        // the row holds nothing recognisable — otherwise COALESCE would stop
+        // at '—' and the member would lose their current-section fallback.
+        $periodName = MemberCategory::sqlSectionExpr('p', 'section_name', 'age_group_code', false);
         return "COALESCE(
-            (SELECT p.section_name FROM " . self::TABLE . " p
+            (SELECT {$periodName} FROM " . self::TABLE . " p
               WHERE p.member_id = {$memberIdExpr}
                 AND p.started_at <= {$dateExpr}
                 AND (p.ended_at IS NULL OR p.ended_at > {$dateExpr})

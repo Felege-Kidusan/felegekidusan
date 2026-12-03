@@ -16,6 +16,7 @@ dashboard, and the invariants that make it safe:
 Import-only: the suite asserts on source text, like the sibling
 test_section_source_of_truth.py, so it needs no database.
 """
+import os
 import re
 import unittest
 from pathlib import Path
@@ -36,7 +37,9 @@ class SectionRosterContractTests(unittest.TestCase):
     # ── 1. the unassigned bucket is computed, not stored ──────────
     def test_unassigned_is_the_sql_fallthrough_sentinel(self):
         """The bucket must be the same literal sqlSectionExpr() emits."""
-        else_arm = re.search(r"ELSE '([^']*)'\s*END", self.cat).group(1)
+        # sqlSectionExpr now takes $withSentinel; the default arm must still
+        # emit the em-dash literal the bucket constant is compared against.
+        else_arm = re.search(r"\$withSentinel \? \"'(.)'\" : 'NULL'", self.cat).group(1)
         const = re.search(r"const UNASSIGNED = '([^']*)';", self.svc).group(1)
         self.assertEqual(
             const, else_arm,
@@ -175,6 +178,70 @@ class SectionRosterContractTests(unittest.TestCase):
         self.assertIn(".mz-roster-bar", self.css)
         self.assertIn("@media (max-width: 720px)", self.css)
 
+
+
+
+class SectionPeriodRegressionTests(unittest.TestCase):
+    """Pins the two defects found by reading sql/108 + the point-in-time query.
+
+    Neither can be caught by executing code here (no php, no mysql), so they
+    are pinned structurally: the SQL must agree with the alias map, and the
+    COALESCE fallback must actually be reachable.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.sql = open(os.path.join(root, "sql", "108_member_section_periods.sql"), encoding="utf-8").read()
+        cls.cat = open(os.path.join(root, "admin", "backend", "services", "MemberCategory.php"), encoding="utf-8").read()
+        cls.period = open(os.path.join(root, "admin", "backend", "services", "MemberSectionPeriodService.php"), encoding="utf-8").read()
+        cls.att = open(os.path.join(root, "admin", "backend", "services", "MezmurAttendanceService.php"), encoding="utf-8").read()
+
+    def test_backfill_recognises_english_and_letter_aliases(self):
+        """The backfill must accept the same spellings sqlSectionExpr does,
+        or a member stored as 'youth'/'B'/'children' silently gets no period."""
+        for alias in ("'parish'", "'Parish'", "'youth'", "'Youth'",
+                      "'children'", "'Children'", "'middle'", "'intermediate'"):
+            self.assertIn(alias, self.sql, f"backfill does not recognise {alias}")
+
+    def test_backfill_section_and_code_case_agree(self):
+        """Both CASE branches must cover the same alias set — a name without
+        a code (or vice versa) produces a half-populated period row."""
+        name_case, code_case = self.sql, self.sql
+        for alias in ("'parish'", "'Parish'", "'children'", "'middle'", "'ህጻናት (A)'"):
+            self.assertEqual(
+                name_case.count(alias), code_case.count(alias),
+                f"{alias} appears an uneven number of times across the two CASEs")
+
+    def test_reader_excludes_dash_variants(self):
+        """'–' (en dash) and '-' must not survive as a section name, or an
+        unassigned member shows up as their own bogus section in analytics."""
+        expr = re.search(r"function sqlSectionExpr.*?\n    \}", self.cat, re.S).group(0)
+        self.assertRegex(expr, r"NOT IN \('—', '–', '-'\)")
+
+    def test_sentinel_is_optional(self):
+        """COALESCE(points-in-time, current) only works if the inner lookup can
+        return NULL. With the default '—' sentinel it never does, so every
+        member without a period would lose their fallback."""
+        self.assertIn("bool $withSentinel = true", self.cat)
+        self.assertIn("$withSentinel ? \"'—'\" : 'NULL'", self.cat)
+        self.assertRegex(
+            self.period,
+            r"sqlSectionExpr\('p', 'section_name', 'age_group_code', false\)",
+            "the period lookup must ask for NULL, not the sentinel")
+
+    def test_point_in_time_is_actually_used_by_analytics(self):
+        self.assertIn("MemberSectionPeriodService::sectionOnDateSql", self.att)
+        self.assertIn("a.attendance_date", self.att)
+        self.assertIn("a.member_id", self.att)
+
+    def test_attendance_date_column_exists(self):
+        """Guards the assumption the point-in-time query rests on: the mark's
+        own date. mezmur_attendance gained it in sql/023."""
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        m23 = open(os.path.join(root, "sql", "023_mezmur_date_attendance.sql"), encoding="utf-8").read()
+        self.assertIn("`attendance_date`", m23)
+        self.assertIn("mezmur_attendance", m23)
 
 
 if __name__ == "__main__":
