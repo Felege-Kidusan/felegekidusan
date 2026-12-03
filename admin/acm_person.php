@@ -11,6 +11,7 @@ require_once __DIR__ . '/../acm/autoload.php';
 use SSMS\Acm\Accounts\AcmTicketService;
 use SSMS\Acm\Identity\AcmPersonService;
 use SSMS\Acm\Policy\AcmPolicy;
+use App\Services\MemberCategory;
 
 if (!function_exists('isLoggedIn') || !isLoggedIn()) {
     header('Location: index.php');
@@ -67,7 +68,7 @@ try {
         $stmt = $pdo->prepare(
             'SELECT m.id, m.member_code, m.student_name, m.full_name_am,'
             . ' m.father_name, m.grandfather_name, m.baptismal_name, m.gender,'
-            . ' m.date_of_birth, m.status, m.current_section, m.is_teacher, m.is_staff,'
+            . ' m.date_of_birth, m.status, m.current_section, m.age_group, m.is_teacher, m.is_staff,'
             . ' m.phone_primary, m.phone_number,'
             . ' (SELECT p.id FROM acm_persons p WHERE p.member_id = m.id ORDER BY p.id ASC LIMIT 1) AS person_id'
             . ' FROM members m'
@@ -158,7 +159,7 @@ acm_chrome_open('persons', 'Persons & accounts', 'One human, independently manag
                     <?php endif; ?>
                 </td>
                 <td><?= e((string)($rm['father_name'] ?? '—')) ?></td>
-                <td><?= e((string)($rm['current_section'] ?? '—')) ?></td>
+                <td><?php $_sec = MemberCategory::canonicalizeSection($rm['current_section'] ?? '', $rm['age_group'] ?? ''); ?><?= e($_sec === '—' ? '—' : $_sec) ?></td>
                 <td><?= e((string)($rm['status'] ?? '—')) ?></td>
                 <td>
                     <?php if ($hasPerson): ?>
@@ -259,7 +260,7 @@ $isMember = $vk === 'member';
             <dt>Name (EN)</dt><dd><?= e($liveNameEn !== '' ? $liveNameEn : '—') ?></dd>
             <dt>Father / Grandfather</dt><dd><?= e((string)($vi['father_name'] ?? '—')) ?> · <?= e((string)($vi['grandfather_name'] ?? '—')) ?></dd>
             <dt>Baptismal</dt><dd><?= e((string)($vi['baptismal_name'] ?? '—')) ?></dd>
-            <dt>Section / Level</dt><dd><?= e((string)($vi['current_section'] ?? '—')) ?> · <?= e((string)($vi['education_level'] ?? '—')) ?></dd>
+            <dt>Section · Education level</dt><dd><?php $_vsec = MemberCategory::canonicalizeSection($vi['current_section'] ?? '', $vi['age_group'] ?? ''); ?><?= e($_vsec) ?> · <?= e((string)($vi['education_level'] ?? '—')) ?></dd>
             <dt>Gender / Age</dt><dd><?= e((string)($vi['gender'] ?? '—')) ?> · <?= e((string)($vi['age'] ?? '—')) ?></dd>
             <dt>Status</dt><dd><?= e((string)($vi['status'] ?? '—')) ?></dd>
             <dt>Roles</dt><dd>
@@ -309,7 +310,7 @@ $isMember = $vk === 'member';
                 <tr>
                     <td><span class="bg bg-info"><?= e((string)($ch['member_code'] ?? '')) ?></span></td>
                     <td class="amharic"><?= e((string)($ch['full_name_am'] ?? $ch['student_name'] ?? '')) ?></td>
-                    <td style="color:var(--dim)"><?= e((string)($ch['current_section'] ?? '')) ?></td>
+                    <td style="color:var(--dim)"><?php $_csec = MemberCategory::canonicalizeSection($ch['current_section'] ?? '', $ch['age_group'] ?? ''); ?><?= e($_csec) ?></td>
                     <td>
                         <?php if (!empty($ch['verified_by'])): ?>
                             <span class="bg bg-ok">verified</span>
