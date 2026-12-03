@@ -3913,9 +3913,16 @@
     }
 
     function rosterPickSection(sec) {
-        roster.section = rosterIsUnassigned(sec) ? '' : String(sec);
+        var next = rosterIsUnassigned(sec) ? '' : String(sec);
+        // A selection belongs to the section it was made in. Carrying it
+        // across would move members the operator can no longer see, and
+        // would send the new bucket's `expected` with the old bucket's ids.
+        if (next !== roster.section) { roster.sel = {}; }
+        roster.section = next;
         roster.page = 1;
         roster.allInSection = false;
+        renderRosterList();
+        rosterSyncBar();
         rosterLoad();
     }
 
@@ -3971,7 +3978,12 @@
         var ids = rosterSelectedIds();
         if (!ids.length) { window.toast('Select at least one member first.', 'e'); return; }
         roster.busy = true;
-        var payload = { action: action, member_ids: ids };
+        // window.api.post() flattens a plain object into FormData, which
+        // stringifies an array as "1,2,3". The server then json_decode()s
+        // that, gets null and reports "Select at least one member" even
+        // though the user has a selection. Send real JSON so the ids
+        // survive the round trip.
+        var payload = { action: action, member_ids: JSON.stringify(ids) };
         // The pre-image makes the move safe: the server only touches rows
         // still in the section we are looking at.
         payload.expected = roster.section || '—';

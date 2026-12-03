@@ -1270,17 +1270,35 @@ try {
             if (!in_array($mezmurRole, ['super_admin', 'school_admin', 'mezmur_dept'], true)) {
                 mezmur_respond(['status' => 'error', 'message' => 'You do not have permission to move members between sections.']);
             }
+            // member_ids can arrive in several shapes and every one of them
+            // must work, because silently dropping them makes the UI report
+            // "Select at least one member" while a selection is on screen:
+            //   • member_ids[]=1&member_ids[]=2   (array)
+            //   • member_ids=[1,2,3]              (JSON string — what the UI sends)
+            //   • member_ids=1,2,3               (FormData flattening an array)
+            //   • member_ids=1                    (one member)
             $rawIds = $_POST['member_ids'] ?? [];
             if (is_string($rawIds)) {
-                $decoded = json_decode($rawIds, true);
-                $rawIds = is_array($decoded) ? $decoded : [];
+                $trimmed = trim($rawIds);
+                $decoded = null;
+                $firstChar = $trimmed === '' ? '' : $trimmed[0];
+                if ($firstChar === '[' || ctype_digit($trimmed)) {
+                    $decoded = json_decode($trimmed, true);
+                }
+                if (is_array($decoded)) {
+                    $rawIds = $decoded;
+                } else {
+                    $rawIds = preg_split('/[^0-9]+/', $trimmed, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                }
             }
             if (!is_array($rawIds)) { $rawIds = []; }
             $ids = [];
             foreach ($rawIds as $id) {
+                if (is_array($id) || is_object($id)) { continue; }
                 $id = (int)$id;
                 if ($id > 0) { $ids[] = $id; }
             }
+            $ids = array_values(array_unique($ids));
             $reason  = isset($_POST['reason']) ? (string)$_POST['reason'] : '';
             $expected = isset($_POST['expected']) && $_POST['expected'] !== ''
                 ? (string)$_POST['expected'] : null;

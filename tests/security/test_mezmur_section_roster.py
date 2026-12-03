@@ -145,7 +145,10 @@ class SectionRosterContractTests(unittest.TestCase):
 
     def test_member_ids_may_arrive_json_encoded(self):
         idx = self.api.index("case 'section_assign':")
-        self.assertIn("json_decode($rawIds", self.api[idx:idx + 1500])
+        block = self.api[idx:idx + 2000]
+        self.assertIn("json_decode($trimmed", block)
+        # and the flattened form the UI used to emit must work too
+        self.assertIn("preg_split", block)
 
     # ── 5. the UI ─────────────────────────────────────────────────
     def test_panel_and_nav_exist(self):
@@ -386,6 +389,62 @@ class SelectAllScopeTests(unittest.TestCase):
     def test_the_two_controls_are_labelled_differently(self):
         self.assertIn("This page", self.page)
         self.assertIn("in this section", self.js)
+
+
+
+class MemberIdsTransportTests(unittest.TestCase):
+    """A move once reported "Select at least one member" while three rows sat
+    visibly selected. `window.api.post()` flattens a plain object into
+    FormData, which stringifies an array as "1,2,3"; the server's
+    json_decode() then returned null and the ids vanished. Both ends are
+    pinned here so the request can never silently lose its payload.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.api = open(os.path.join(root, "admin", "api_mezmur.php"), encoding="utf-8").read()
+        cls.core = open(os.path.join(root, "frontend", "js", "core.js"), encoding="utf-8").read()
+
+    def test_client_sends_ids_as_json(self):
+        """The wire format the UI uses must survive FormData flattening."""
+        post = re.search(r"function rosterPost\(action, extra\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("JSON.stringify(ids)", post,
+                      "member_ids must be JSON-encoded before apiPost")
+        self.assertNotRegex(post, r"member_ids:\s*ids\b",
+                            "a raw array is stringified to '1,2,3' by FormData")
+
+    def test_formdata_really_does_stringify_arrays(self):
+        """Documents WHY the JSON encoding is required — if core.js ever starts
+        handling arrays itself, this test should be revisited deliberately."""
+        self.assertIn("fd.append(k, data[k])", self.core)
+
+    def test_server_accepts_json_string_ids(self):
+        block = self.api[self.api.index("$rawIds = $_POST['member_ids']"):]
+        block = block[:block.index("$reason  = isset")]
+        self.assertIn("json_decode", block)
+
+    def test_server_accepts_comma_separated_ids(self):
+        """The exact shape the bug produced must be parsed, not dropped."""
+        block = self.api[self.api.index("$rawIds = $_POST['member_ids']"):]
+        block = block[:block.index("$reason  = isset")]
+        self.assertRegex(block, r"preg_split\(\s*'/?\[\^0-9\]\+/'|preg_split\('/[^0-9]+/'",
+                         "a '1,2,3' payload must be split into ids")
+
+    def test_server_filters_non_numeric_and_dedupes(self):
+        block = self.api[self.api.index("$rawIds = $_POST['member_ids']"):]
+        block = block[:block.index("$reason  = isset")]
+        self.assertIn("is_array($id) || is_object($id)", block)
+        self.assertIn("array_unique", block)
+
+    def test_selection_is_scoped_to_its_section(self):
+        """Ids from one bucket must never be sent with another bucket's
+        `expected`, which would move members the operator cannot see."""
+        fn = re.search(r"function rosterPickSection\(sec\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("roster.sel = {}", fn,
+                      "changing section must drop the previous selection")
+        self.assertIn("next !== roster.section", fn)
 
 
 if __name__ == "__main__":
