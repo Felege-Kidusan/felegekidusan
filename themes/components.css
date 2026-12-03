@@ -1593,6 +1593,16 @@ body.page-mezmur button:active { opacity: .82; }
     border-bottom: 1px solid var(--school-border, rgba(255,255,255,.08));
     position: sticky; top: 0; z-index: 4;
 }
+.mz-roster-selall {
+    font-size: .78rem; padding: .3rem .6rem; white-space: nowrap;
+    border-style: dashed;
+}
+.mz-roster-selall.is-on {
+    border-style: solid;
+    background: var(--school-primary-a20, rgba(96,0,0,.20));
+    border-color: var(--school-primary, #600000);
+    font-weight: 600;
+}
 .mz-roster-bar-count { font-size: .82rem; }
 .mz-roster-bar-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
 .mz-roster-bar-actions .school-input { min-width: 150px; font-size: .82rem; padding: .4rem .5rem; }

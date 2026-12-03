@@ -1317,10 +1317,69 @@ try {
             ]);
         }
 
-        // GET action=code_impact&section=X&member_ids[]=…  (or &from=section)
-        //   "18 of these 40 members will get a new code." Shown before the
-        //   operator commits, because a code change invalidates a printed
-        //   card and its QR payload.
+        // GET action=section_ids&section=X&q=…
+        //   Every member id in the current bucket, across ALL pages. The
+        //   roster's "Select all N in this section" needs real ids rather
+        //   than an assumption about what is on screen, so a batch move of
+        //   hundreds cannot silently act on one page.
+        case 'section_ids': {
+            $section = trim((string)($_GET['section'] ?? ''));
+            $q       = trim((string)($_GET['q'] ?? ''));
+            $secExpr = \App\Services\MemberCategory::sqlSectionExpr('members', 'current_section', 'age_group');
+            $excl    = \App\Services\DepartmentStatusService::exclusionSql($conn, 'mezmur', 'members.id', null);
+            $where   = ["status = 'active'{$excl}"];
+            $types   = '';
+            $params  = [];
+            if ($section === '' || $section === MezmurSectionService::UNASSIGNED) {
+                $where[] = "($secExpr = '—' OR $secExpr IS NULL)";
+            } else {
+                $canonical = \App\Services\MemberCategory::canonicalizeSection($section);
+                $where[] = "($secExpr = ? OR current_section = ?)";
+                $types  .= 'ss';
+                $params[] = $canonical;
+                $params[] = $section;
+            }
+            // Same rule as section_roster: the core engine is the only
+            // search path, and an unavailable engine is an honest error.
+            if ($q !== '') {
+                $ranked = \App\Services\MemberSearchService::searchRanked($q, 500, []);
+                if ($ranked === null || !isset($ranked['ids'])) {
+                    mezmur_respond([
+                        'status'  => 'error',
+                        'code'    => 'SEARCH_ENGINE_UNAVAILABLE',
+                        'message' => 'The member search index is not available on this server, '
+                                   . 'so the whole section cannot be selected while a search is active.',
+                        'ids'     => [],
+                    ]);
+                }
+                $ids = array_values(array_map('intval', $ranked['ids']));
+                if ($ids === []) {
+                    mezmur_respond(['status' => 'success', 'ids' => [], 'total' => 0]);
+                }
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $where[] = "id IN ($ph)";
+                $types  .= str_repeat('i', count($ids));
+                foreach ($ids as $id) { $params[] = $id; }
+            }
+            $whereSql = implode(' AND ', $where);
+            $stmt = $conn->prepare("SELECT id FROM members WHERE $whereSql");
+            $out = [];
+            if ($stmt) {
+                if ($types !== '') { $stmt->bind_param($types, ...$params); }
+                $stmt->execute();
+                $res = $stmt->get_result();
+                while ($r = $res->fetch_assoc()) { $out[] = (int)$r['id']; }
+                $stmt->close();
+            }
+            mezmur_respond(['status' => 'success', 'ids' => $out, 'total' => count($out)]);
+        }
+
+        // GET action=code_impact&section=X&member_ids[]=…
+        //   Historically "18 of these 40 members will get a new code."
+        //   A section move no longer rewrites member codes (they are
+        //   permanent identity, printed beside a QR that encodes them), so
+        //   this now reports `codes_unchanged` and `qr_unchanged: true`.
+        //   Kept as an honest, stable contract for any caller that asks.
         case 'code_impact': {
             $rawIds = $_GET['member_ids'] ?? [];
             if (is_string($rawIds)) {

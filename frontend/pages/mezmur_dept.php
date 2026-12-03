@@ -492,10 +492,14 @@ ob_start();
                                     onclick="Mezmur.rosterClearSearch()" aria-label="Clear search"
                                     style="display:none;"><i class="fa-solid fa-xmark"></i></button>
                         </div>
-                        <label class="mz-roster-check">
+                        <label class="mz-roster-check" title="Select every row on this page">
                             <input type="checkbox" id="mzRosterAll" onchange="Mezmur.rosterToggleAll(this.checked)">
-                            <span>Select all <b id="mzRosterCount">0</b></span>
+                            <span>This page (<b id="mzRosterCount">0</b>)</span>
                         </label>
+                        <button type="button" class="btn-secondary btn-sm mz-roster-selall" id="mzRosterSelectAll"
+                                onclick="Mezmur.rosterSelectAllInSection()" hidden>
+                            Select all in this section
+                        </button>
                         <select id="mzRosterPerPage" class="school-input mz-roster-pp"
                                 aria-label="Rows per page" onchange="Mezmur.rosterPerPage(this.value)">
                             <option value="50">50 / page</option>

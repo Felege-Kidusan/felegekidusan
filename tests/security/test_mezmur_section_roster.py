@@ -276,12 +276,116 @@ class ConfirmDialogContractTests(unittest.TestCase):
         self.assertIn("return", fn)
         self.assertNotIn("consequences =", guard.replace("o.consequences", ""))
 
-    def test_recode_confirm_passes_a_real_consequences_array(self):
-        block = re.search(r"title: 'Re-issue member codes\?'(.*?)\}\);", self.js, re.S).group(1)
-        self.assertIn("consequences: [", block,
-                      "the re-code dialog must pass a consequences array")
-        self.assertIn("would_recoded", block, "it should report the real count")
-        self.assertNotRegex(block, r"consequences:\s*null")
+    def test_move_needs_no_danger_dialog(self):
+        """A section move now changes nothing irreversible — no code, no QR —
+        so it must not raise a re-code confirmation at all."""
+        move = re.search(r"function rosterMove\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertNotIn("sysConfirm", move,
+                         "a move is no longer destructive; do not gate it")
+        self.assertIn("rosterPost('section_assign'", move)
+
+
+class CardLongevityTests(unittest.TestCase):
+    """A printed ID card must stay scannable for its whole life.
+
+    The card prints the member code beside a QR that encodes
+    `/member.php?code=<member_code>`. If a section move rewrote the code the
+    printed card would resolve to nothing, so the code is permanent identity
+    and the section letter is a live, derived display value.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.svc = open(os.path.join(root, "admin", "backend", "services", "MemberSectionChangeService.php"), encoding="utf-8").read()
+        cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.api = open(os.path.join(root, "admin", "api_mezmur.php"), encoding="utf-8").read()
+        cls.member_php = open(os.path.join(root, "member.php"), encoding="utf-8").read()
+
+    def test_move_never_rewrites_the_member_code(self):
+        self.assertNotRegex(self.svc, r"UPDATE\s+members\s+SET[^;]*member_code",
+                            "a section move must never write member_code")
+        self.assertNotIn("legacy_member_code = ?", self.svc)
+
+    def test_move_does_not_touch_the_qr(self):
+        self.assertNotIn("regenerateQr", self.svc,
+                         "the QR embeds the code; leaving it alone keeps the card valid")
+
+    def test_code_is_identical_before_and_after_a_move(self):
+        self.assertRegex(self.svc, r"\$result\['code_after'\]\s*=\s*\$result\['code_before'\]")
+        self.assertNotRegex(self.svc, r"\$result\['code_changed'\]\s*=\s*true")
+
+    def test_recode_machinery_is_gone(self):
+        for dead in ("rederiveCodeIfStudent", "regenerateQrQuietly",
+                     "allocateStudent", "member_code_migrations"):
+            self.assertNotIn(dead, self.svc, f"{dead} should no longer be part of a move")
+
+    def test_impact_reports_codes_unchanged(self):
+        self.assertIn("'codes_unchanged'", self.svc)
+        self.assertIn("'qr_unchanged'", self.svc)
+        self.assertNotRegex(self.svc, r"'would_recoded'\s*\+\+")
+
+    def test_scan_page_resolves_the_printed_code(self):
+        """The QR payload is /member.php?code=<code>; that public page must
+        resolve the code, or keeping the code stable protects nothing."""
+        self.assertIn("SELECT * FROM members WHERE member_code = ?", self.member_php,
+                      "member.php must resolve the code the QR carries")
+        self.assertIn("$_GET['code']", self.member_php)
+
+    def test_qr_payload_encodes_the_member_code(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        ic = open(os.path.join(root, "admin", "backend", "services", "IdentityCodeService.php"), encoding="utf-8").read()
+        self.assertIn("/member.php?code=", ic,
+                      "the QR must carry the member code — the reason it is permanent")
+
+    def test_section_letter_is_derived_not_stored(self):
+        """The letter the user sees must come from the CURRENT section."""
+        self.assertIn("function sectionLetter(", self.js)
+        self.assertIn("if (s.indexOf('ህጻናት') !== -1", self.js)
+        self.assertIn("if (s.indexOf('ማዕከላዊ') !== -1", self.js)
+        self.assertIn("if (s.indexOf('ወጣት') !== -1", self.js)
+
+
+class SelectAllScopeTests(unittest.TestCase):
+    """Selecting an entire section (often hundreds of members) must be a
+    deliberate, explicit action, not a silent side effect of a page checkbox.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.page = open(os.path.join(root, "frontend", "pages", "mezmur_dept.php"), encoding="utf-8").read()
+        cls.api = open(os.path.join(root, "admin", "api_mezmur.php"), encoding="utf-8").read()
+
+    def test_server_can_return_every_id_in_a_bucket(self):
+        self.assertIn("case 'section_ids'", self.api)
+        self.assertIn("SELECT id FROM members WHERE", self.api)
+
+    def test_select_all_in_section_is_a_real_fetch(self):
+        fn = re.search(r"function rosterSelectAllInSection\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("action=section_ids", fn, "ids must come from the server, not the page")
+        self.assertIn("roster.sel = {}", fn)
+        self.assertIn("roster.allInSection = true", fn)
+
+    def test_page_checkbox_stays_page_scoped(self):
+        fn = re.search(r"function rosterToggleAll\(on\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("roster.allInSection = false", fn)
+        self.assertNotIn("section_ids", fn)
+
+    def test_bucket_selection_is_reset_when_the_view_changes(self):
+        """A stale flag would move members the operator can no longer see."""
+        for fn in ("rosterPickSection", "rosterClearSearch", "rosterClearSel"):
+            body = re.search(r"function " + fn + r"\([^)]*\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+            self.assertIn("roster.allInSection = false", body, f"{fn} must clear the bucket flag")
+
+    def test_the_control_exists_in_the_page(self):
+        self.assertIn('id="mzRosterSelectAll"', self.page)
+        self.assertIn("Mezmur.rosterSelectAllInSection()", self.page)
+
+    def test_the_two_controls_are_labelled_differently(self):
+        self.assertIn("This page", self.page)
+        self.assertIn("in this section", self.js)
 
 
 if __name__ == "__main__":
