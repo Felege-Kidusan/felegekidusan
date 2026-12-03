@@ -162,7 +162,7 @@ class SectionRosterContractTests(unittest.TestCase):
 
     def test_selection_survives_paging(self):
         """`roster.sel` must be a map that is NOT cleared by rosterLoad()."""
-        load = re.search(r"function rosterLoad\(\)\s*\{(.*?)\n    \}", self.js, re.S).group(1)
+        load = re.search(r"function rosterLoad\(append\)\s*\{(.*?)\n    \}", self.js, re.S).group(1)
         self.assertNotIn("roster.sel = {}", load,
                          "paging/filtering must not discard the selection")
         self.assertIn("sel: {}", self.js, "roster.sel must be a map keyed by member id")
@@ -445,6 +445,97 @@ class MemberIdsTransportTests(unittest.TestCase):
         self.assertIn("roster.sel = {}", fn,
                       "changing section must drop the previous selection")
         self.assertIn("next !== roster.section", fn)
+
+
+
+class RosterPagerParityTests(unittest.TestCase):
+    """The roster must page like every other member list in the app:
+    range, per-page (remembered), Load more that appends, and Prev/Next that
+    replace.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.page = open(os.path.join(root, "frontend", "pages", "mezmur_dept.php"), encoding="utf-8").read()
+        cls.css = open(os.path.join(root, "themes", "components.css"), encoding="utf-8").read()
+
+    def test_load_more_appends_rather_than_replaces(self):
+        load = re.search(r"function rosterLoad\(append\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("append", load)
+        self.assertIn("if (append) roster.busy = true", load)
+
+    def test_rows_are_concatenated_on_append(self):
+        self.assertIn("roster.items.concat(fresh)", self.js,
+                      "Load more must append to the rows already shown")
+
+    def test_pager_offers_per_page_and_range(self):
+        pager = re.search(r"function renderRosterPager\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        for token in ("Per page", "Load more", "Showing"):
+            self.assertIn(token, pager)
+        self.assertIn("ROSTER_SIZES", pager)
+
+    def test_per_page_is_remembered(self):
+        self.assertIn("localStorage.setItem(ROSTER_PP_KEY", self.js)
+        self.assertIn("fkss_pp_mezmur_roster", self.js)
+
+    def test_per_page_choice_is_validated(self):
+        fn = re.search(r"function rosterPerPage\(v\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("ROSTER_SIZES.indexOf(n) < 0", fn)
+
+    def test_load_more_is_bounded(self):
+        fn = re.search(r"function rosterMore\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("roster.page >= roster.pages", fn, "no Load more past the last page")
+        self.assertIn("roster.busy", fn, "no double-load of the same page")
+
+    def test_load_more_is_exposed_and_wired(self):
+        self.assertIn("rosterMore: rosterMore", self.js)
+        self.assertIn("Mezmur.rosterMore()", self.js)
+
+    def test_css_covers_the_pager_controls(self):
+        for cls in (".mz-pager-pp", ".mz-pager-more", ".mz-pager-pos"):
+            self.assertIn(cls, self.css)
+
+    def test_pager_uses_the_same_sizes_as_the_member_lists(self):
+        self.assertRegex(self.js, r"ROSTER_SIZES\s*=\s*\[50,\s*100,\s*200\]")
+
+
+class DepartmentListPagingTests(unittest.TestCase):
+    """HR and Information must load their member table through the shared
+    pager. They used to render a static "latest N" server query and never
+    call the client list, so the table could sit empty or truncated.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.hr = open(os.path.join(root, "admin", "dashboards", "hr-dept.php"), encoding="utf-8").read()
+        cls.info = open(os.path.join(root, "admin", "dashboards", "info-dept.php"), encoding="utf-8").read()
+        cls.allm = open(os.path.join(root, "admin", "js", "all-members.js"), encoding="utf-8").read()
+        cls.pl = open(os.path.join(root, "admin", "js", "paginated-list.js"), encoding="utf-8").read()
+
+    def test_shared_pager_provides_load_more_and_per_page(self):
+        for token in ("Load more", "Per page", "storageKey"):
+            self.assertIn(token, self.pl)
+
+    def test_no_static_member_roster_is_embedded(self):
+        """A server-side LIMIT is what made the list look truncated."""
+        for name, page in (("hr-dept", self.hr), ("info-dept", self.info)):
+            self.assertNotIn("$membersList = db_fetch_all_assoc", page,
+                             f"{name} must not embed a member roster")
+            self.assertNotIn("Showing latest <?php echo count($membersList)", page,
+                             f"{name} must not claim a fixed 'latest N'")
+
+    def test_navigation_loads_the_paged_directory(self):
+        for name, page in (("hr-dept", self.hr), ("info-dept", self.info)):
+            self.assertIn("window.loadAllMembers()", page,
+                          f"{name} must start the paged list when the section opens")
+            self.assertIn("'members'", page)
+
+    def test_all_members_uses_the_shared_pager(self):
+        self.assertIn("new PaginatedList({", self.allm)
+        self.assertIn("loadMoreHost", self.allm)
 
 
 if __name__ == "__main__":

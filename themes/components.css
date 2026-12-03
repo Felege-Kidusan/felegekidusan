@@ -1593,6 +1593,17 @@ body.page-mezmur button:active { opacity: .82; }
     border-bottom: 1px solid var(--school-border, rgba(255,255,255,.08));
     position: sticky; top: 0; z-index: 4;
 }
+/* Roster pager — mirrors the member lists: range, per-page, Load more. */
+.mz-pager-pp { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; }
+.mz-pager-pp .school-input { padding: .25rem .4rem; font-size: .78rem; min-width: 66px; }
+.mz-pager-more {
+    background: var(--school-primary-a10, rgba(96,0,0,.10));
+    border-color: var(--school-primary, #600000);
+    font-weight: 600;
+}
+.mz-pager-done { color: var(--school-ok, #059669); font-weight: 600; font-size: .78rem; }
+.mz-pager-pos { font-size: .78rem; color: var(--school-text-dim, #64748b); }
+
 .mz-roster-selall {
     font-size: .78rem; padding: .3rem .6rem; white-space: nowrap;
     border-style: dashed;

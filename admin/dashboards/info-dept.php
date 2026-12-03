@@ -60,7 +60,6 @@ function db_fetch_all_assoc(mysqli $conn, string $sql, array $params = []): arra
 // ------------------------------------------------------------
 // Live data: members, stats, recent
 // ------------------------------------------------------------
-$membersList = [];
 $recentMembers = [];
 $genderCounts = ['male' => 0, 'female' => 0];
 $sectionCounts = [
@@ -957,7 +956,7 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
  ሁሉም አባላት (All Members)
                             </h2>
                             <p class="text-xs text-slate-500">
-                                Showing latest <?php echo count($membersList); ?> members. Use search and filters to narrow down.
+                                Every member, paged. Use search and filters to narrow down.
                             </p>
                         </div>
 
@@ -1034,7 +1033,7 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
                             </table>
                         </div>
                         <div class="px-3 py-2 border-t border-slate-100 text-[10px] text-slate-400 flex items-center justify-between">
-                            <span>Showing latest <?php echo count($membersList); ?> records</span>
+                            <span>Showing every matching member — use Load more or the page controls below.</span>
                             <span id="membersVisibleCount"></span>
                         </div>
                     </div>
@@ -2597,6 +2596,10 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
         document.querySelectorAll('.content-section').forEach(sec => sec.classList.remove('active'));
         const target = document.getElementById('section-' + name);
         if (target) target.classList.add('active');
+        // Client-rendered members table (all-members.js + PaginatedList).
+        if (name === 'members' && typeof window.loadAllMembers === 'function') {
+            window.loadAllMembers();
+        }
         if (name === 'manage') {
             if (typeof loadManageMembers === 'function') loadManageMembers();
         }
