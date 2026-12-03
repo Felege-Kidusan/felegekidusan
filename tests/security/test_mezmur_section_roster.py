@@ -63,14 +63,18 @@ class SectionRosterContractTests(unittest.TestCase):
 
     # ── 2. the write path ─────────────────────────────────────────
     def test_unassign_writes_null_never_empty_string(self):
-        """age_group is an ENUM; '' aborts the statement under strict mode."""
-        seg = self.svc[self.svc.index("foreach ($toMove"):]
-        self.assertIn("$unassigning ? null : $toSection", seg)
-        self.assertIn("$unassigning ? null : (string)$toGroup", seg)
-        self.assertNotRegex(
-            seg[:1200], r"\$unassigning \? '' :",
-            "writing '' into an ENUM column would roll back the batch",
-        )
+        """age_group is an ENUM; '' aborts the statement under strict mode.
+
+        The write now lives in MemberSectionChangeService (one owner for all
+        four consequences), so assert it there rather than in the batch loop.
+        """
+        change = (ROOT / "admin/backend/services/MemberSectionChangeService.php").read_text(encoding="utf-8")
+        self.assertIn("$secVal = $unassign ? null : $newSection;", change)
+        self.assertIn("$grpVal = $unassign ? null : $newGroup;", change)
+        # The two VALUES bound into the UPDATE must be NULL on unassign.
+        # ('' is still valid as an openPeriod() argument — that column is
+        # VARCHAR and '' there means "no section", handled explicitly.)
+        self.assertIn("$upd->bind_param('ssi', $secVal, $grpVal, $memberId);", change)
 
     def test_move_is_transactional(self):
         self.assertIn("begin_transaction()", self.svc)
@@ -85,14 +89,10 @@ class SectionRosterContractTests(unittest.TestCase):
         self.assertIn("MAX_BATCH", self.svc)
         self.assertRegex(self.svc, r"const MAX_BATCH = \d+;")
 
-    def test_member_code_is_never_rewritten(self):
-        """A section move must not touch identity — printed cards depend on it."""
-        upd = re.search(
-            r"UPDATE members\s+SET ([^;]*?)WHERE", self.svc, re.S,
-        ).group(1)
-        self.assertNotIn("member_code", upd)
-        self.assertIn("current_section", upd)
-        self.assertIn("age_group", upd)
+    def test_batch_path_does_not_write_columns_directly(self):
+        """Identity + history must go through the one orchestrator."""
+        self.assertIn("MemberSectionChangeService::apply", self.svc)
+        self.assertNotIn("SET current_section = ?, age_group = ?", self.svc)
 
     def test_every_move_is_audited(self):
         self.assertIn("mezmur_attendance_audit", self.svc)
@@ -105,10 +105,16 @@ class SectionRosterContractTests(unittest.TestCase):
                       "the roster search must go through the ranked engine")
         self.assertIn("'engine'  => $engine", self.api)
 
-    def test_search_degrades_but_never_lies(self):
-        """An empty engine result must stay empty — never an unfiltered list."""
+    def test_search_engine_is_the_only_path(self):
+        """No bespoke matcher: the shared engine is the search path, full stop."""
         self.assertIn("Honest empty result", self.api)
-        self.assertIn("$engine = 'like'", self.api)
+        self.assertNotIn("$engine = 'like'", self.api,
+                         "the module must not keep its own substring matcher")
+        self.assertIn("SEARCH_ENGINE_UNAVAILABLE", self.api,
+                      "an unavailable engine must be reported, not silently degraded")
+
+    def test_roster_reports_engine_stages(self):
+        self.assertIn("'stages'  => $stages", self.api)
 
     def test_roster_scopes_to_active_and_department_exclusions(self):
         self.assertIn(
@@ -168,6 +174,7 @@ class SectionRosterContractTests(unittest.TestCase):
         self.assertIn(".mz-sec-board", self.css)
         self.assertIn(".mz-roster-bar", self.css)
         self.assertIn("@media (max-width: 720px)", self.css)
+
 
 
 if __name__ == "__main__":

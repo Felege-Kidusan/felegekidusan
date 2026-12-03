@@ -1065,13 +1065,26 @@ $mmRoles = [
                                     </span>
                                 </div>
                                 <div class="mm-info"><span class="mm-info-label">Age</span><span class="mm-info-value"><?= !empty($m['age']) ? (int)$m['age'].' years old' : '<span class="mm-info-value muted">—</span>' ?></span></div>
+                                <?php
+                                /* Section and Age Group are the SAME axis (age decides the
+                                   section), so they belong in one cell — but the cell must be
+                                   labelled by the canonical section name, never by the raw
+                                   stored code ('7_13') and never by the word "section" alone
+                                   when the member is unassigned. */
+                                $mmSecName = \App\Services\MemberCategory::canonicalizeSection(
+                                    $m['current_section'] ?? '', $m['age_group'] ?? ''
+                                );
+                                $mmAgeRange = \App\Services\MemberCategory::ageRangeLabel($m['age_group'] ?? '');
+                                ?>
                                 <div class="mm-info"><span class="mm-info-label">Section / Age Group</span>
                                     <span class="mm-info-value">
-                                        <?php if (!empty($m['current_section'])) echo e($m['current_section']);
-                                              elseif (!empty($m['age_group'])) echo e($m['age_group']);
-                                              else echo '<span class="mm-info-value muted">—</span>'; ?>
-                                        <?php if (!empty($m['age_group']) && trim((string)$m['age_group']) !== trim((string)($m['current_section'] ?? ''))): ?>
-                                            <span class="sub">Age group: <?= e($m['age_group']) ?></span>
+                                        <?php if ($mmSecName !== '' && $mmSecName !== '—'): ?>
+                                            <?= e($mmSecName) ?>
+                                        <?php else: ?>
+                                            <span class="mm-info-value muted">Unassigned</span>
+                                        <?php endif; ?>
+                                        <?php if ($mmAgeRange !== null): ?>
+                                            <span class="sub">Ages <?= e($mmAgeRange) ?></span>
                                         <?php endif; ?>
                                     </span>
                                 </div>
@@ -1420,11 +1433,34 @@ $mmRoles = [
                                 </div>
                                 <div class="mm-row">
                                     <div class="mm-form-group">
-                                        <label class="mm-label">Current Section <span class="hint">Class / age group assignment</span></label>
-                                        <input type="text" name="current_section" value="<?= e($m['current_section'] ?? '') ?>" class="mm-input" placeholder="e.g. Grade 5, Youth…" autocomplete="off">
+                                        <label class="mm-label">Current Section (መዝሙር / age group) <span class="hint">Children · Intermediate · Youth — not a school grade</span></label>
+                                        <?php
+                                        // Preserve a legacy non-canonical value (e.g. an old
+                                        // "Grade 5") as its own option. Without this, a no-op
+                                        // save would silently blank the field — the same
+                                        // no-op-write defect the age field has.
+                                        $mmScStored  = trim((string)($m['current_section'] ?? ''));
+                                        $mmScCurrent = \App\Services\MemberCategory::canonicalizeSection($mmScStored, $m['age_group'] ?? '');
+                                        $mmScUnknown = $mmScStored !== ''
+                                            && \App\Services\MemberCategory::normalizeSectionAm($mmScStored) === null;
+                                        ?>
+                                        <select name="current_section" class="mm-input">
+                                            <option value="" <?= sel($mmScStored, '') ?>>— No section —</option>
+                                            <?php if ($mmScUnknown): ?>
+                                            <option value="<?= e($mmScStored) ?>" selected><?= e($mmScStored) ?> (not a Mezmur section — please correct)</option>
+                                            <?php endif; ?>
+                                            <?php foreach (\App\Services\MemberCategory::sections() as $mmScCode => $mmSc): ?>
+                                            <option value="<?= e($mmSc['am']) ?>" <?= sel($mmScCurrent, $mmSc['am']) ?>><?= e($mmSc['am']) ?> (<?= e($mmSc['letter']) ?> · <?= e($mmSc['ages']) ?>)</option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <?php if ($mmScUnknown): ?>
+                                        <div class="mm-hint" style="color:#b45309;font-size:.72rem;margin-top:4px;">
+                                            <i class="fa-solid fa-triangle-exclamation"></i> This member holds a class/grade value, not a section. Choose the correct age group above.
+                                        </div>
+                                        <?php endif; ?>
                                     </div>
                                     <div class="mm-form-group">
-                                        <label class="mm-label">Age Group <span class="hint">(if different from section)</span></label>
+                                        <label class="mm-label">Age Group <span class="hint">(derived from section; only for legacy records)</span></label>
                                         <select name="age_group" class="mm-input">
                                             <option value="">— Same as section —</option>
                                             <?php foreach (\App\Services\MemberCategory::sections() as $hrCode => $hrSec): ?>

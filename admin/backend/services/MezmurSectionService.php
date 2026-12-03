@@ -5,6 +5,8 @@ namespace App\Services;
 
 require_once __DIR__ . '/MemberCategory.php';
 require_once __DIR__ . '/DepartmentStatusService.php';
+require_once __DIR__ . '/MemberSectionChangeService.php';
+require_once __DIR__ . '/MemberSectionPeriodService.php';
 
 /**
  * ════════════════════════════════════════════════════════════
@@ -352,15 +354,8 @@ final class MezmurSectionService
         // ── write, all-or-nothing ───────────────────────────────
         $conn->begin_transaction();
         try {
-            $upd = $conn->prepare(
-                "UPDATE members
-                 SET current_section = ?, age_group = ?
-                 WHERE id = ? AND status = 'active'"
-            );
-            if (!$upd) {
-                throw new \RuntimeException('prepare failed');
-            }
             $moved = 0;
+            $recoded = 0;
             $audit = $conn->prepare(
                 "INSERT INTO mezmur_attendance_audit (session_id, actor_id, action, details)
                  VALUES (NULL, ?, ?, ?)"
@@ -368,22 +363,28 @@ final class MezmurSectionService
             $auditOk = (bool)$audit;
 
             foreach ($toMove as $id => $row) {
-                // NULL, never '': `age_group` is an ENUM, and on a strict
-                // SQL mode (NO_ZERO_DATE / STRICT_TRANS_TABLES) writing ''
-                // aborts the statement — which would roll back the whole
-                // batch. NULL is the only value that means "no section"
-                // without a schema change. Both columns are nullable.
-                $secVal = $unassigning ? null : $toSection;
-                $grpVal = $unassigning ? null : (string)$toGroup;
-                $upd->bind_param('ssi', $secVal, $grpVal, $id);
-                if (!$upd->execute()) {
-                    throw new \RuntimeException('update failed for member ' . $id);
-                }
-                if ($upd->affected_rows === 0) {
-                    // Row vanished or was archived between read and write.
-                    continue;
+                // One call owns all four consequences of a section change:
+                // the columns, the history period, the student's code letter
+                // and the QR payload. Doing any of them here directly would
+                // re-create the drift this service exists to prevent.
+                $change = MemberSectionChangeService::apply(
+                    $conn,
+                    (int)$id,
+                    $unassigning ? '' : $toSection,
+                    null,
+                    $actorId,
+                    count($toMove) > 1 ? 'batch' : 'manual',
+                    $reason !== '' ? $reason : null
+                );
+                if (empty($change['ok'])) {
+                    throw new \RuntimeException(
+                        'section change failed for member ' . $id . ': ' . ($change['message'] ?? '')
+                    );
                 }
                 $moved++;
+                if (!empty($change['code_changed'])) {
+                    $recoded++;
+                }
                 if ($auditOk) {
                     $action = $unassigning ? self::AUDIT_UNASSIGN : self::AUDIT_ASSIGN;
                     $from = self::resolvedSection($row);
@@ -391,6 +392,10 @@ final class MezmurSectionService
                     $desc = 'member #' . $id
                         . ' ' . self::shortName($row)
                         . ' [' . ($from === '' ? 'unassigned' : $from) . ' → ' . $dest . ']'
+                        . (!empty($change['code_changed'])
+                            ? ' code ' . (string)($change['code_before'] ?? '')
+                              . '→' . (string)($change['code_after'] ?? '')
+                            : '')
                         . ($reason !== '' ? ' — ' . $reason : '');
                     if (mb_strlen($desc) > 500) {
                         $desc = mb_substr($desc, 0, 497) . '…';
@@ -399,7 +404,6 @@ final class MezmurSectionService
                     $audit->execute();
                 }
             }
-            $upd->close();
             if ($auditOk) {
                 $audit->close();
             }
@@ -410,17 +414,19 @@ final class MezmurSectionService
             return self::fail('Could not move the members. Nothing was changed — please try again.');
         }
 
-        // Attendance history is bucketed by the member's *current*
-        // section at read time, so no cached aggregate needs rebuilding.
-        // Mention it explicitly because it is a design consequence the
-        // operator should know about when moving someone mid-year.
+        // Attendance history is now split at the move date: marks before
+        // it stay with the old section, marks after accrue to the new one
+        // (member_section_periods, sql/108). Nothing is recomputed or
+        // copied — the split is derived from the period rows on read.
         return [
             'ok'      => true,
             'moved'   => $moved,
             'skipped' => count($ids) - $moved,
+            'recoded' => $recoded ?? 0,
             'details' => $details,
             'message' => $moved . ' member' . ($moved === 1 ? '' : 's')
-                . ($unassigning ? ' unassigned.' : ' moved to ' . $toSection . '.'),
+                . ($unassigning ? ' unassigned.' : ' moved to ' . $toSection . '.')
+                . (($recoded ?? 0) > 0 ? ' ' . $recoded . ' code(s) re-issued.' : ''),
         ];
     }
 

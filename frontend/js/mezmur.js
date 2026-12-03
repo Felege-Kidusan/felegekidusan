@@ -3670,10 +3670,23 @@
         loadRosterBoard();
         apiGet(q).then(function (d) {
             if (!d || d.status !== 'success') {
-                if (list) list.innerHTML = '<div class="mz-roster-empty">' + esc((d && d.message) || 'Could not load the roster.') + '</div>';
+                // The engine being unavailable is a distinct, actionable
+                // state — not a failed request. Say what to do about it.
+                var msg = (d && d.message) || 'Could not load the roster.';
+                if (d && d.code === 'SEARCH_ENGINE_UNAVAILABLE') {
+                    msg = 'Search is unavailable because the member index has not been '
+                        + 'built on this server. Clear the search box to browse by '
+                        + 'section, or ask an administrator to build the index.';
+                }
+                if (list) {
+                    list.innerHTML = '<div class="mz-roster-empty">'
+                        + '<i class="fa-solid fa-triangle-exclamation"></i><div>' + esc(msg) + '</div></div>';
+                }
+                renderRosterPager();
                 return;
             }
             roster.items = d.items || [];
+            roster.engine = d.engine || 'none';
             roster.total = d.total || 0;
             roster.page = d.page || 1;
             roster.pages = d.pages || 1;
@@ -3748,7 +3761,10 @@
             return '<tr class="' + (checked ? 'is-selected' : '') + '" data-id="' + m.id + '" onclick="Mezmur.rosterToggle(' + m.id + ', event)">'
                 + '<td class="mz-roster-cb"><input type="checkbox" tabindex="-1" ' + (checked ? 'checked' : '') + ' aria-label="Select ' + esc(m.name) + '"></td>'
                 + '<td class="mz-roster-name"><div class="amharic">' + esc(m.name || m.full_name) + '</div>'
-                + '<div class="mz-roster-sub">' + esc(meta.join(' · ')) + '</div></td>'
+                + '<div class="mz-roster-sub">' + esc(meta.join(' · '))
+                + ' · <button type="button" class="mz-linkish" title="Section history"'
+                + ' onclick="event.stopPropagation();Mezmur.rosterMemberHistory(' + m.id + ')">history</button>'
+                + '</div></td>'
                 + '<td class="mz-roster-sec">' + (rosterIsUnassigned(m.section)
                     ? '<span class="mz-badge-un">Unassigned</span>'
                     : sectionBadge(secLabel)) + '</td>'
@@ -3908,11 +3924,67 @@
         var to = sel ? sel.value : '';
         if (!to) { window.toast('Choose a section to move them to.', 'e'); return; }
         if (to === roster.section) { window.toast('They are already in that section.', 'e'); return; }
-        rosterPost('section_assign', { section: to });
+        // A move changes the student's code letter, which invalidates a
+        // printed card and its QR payload. Show the count first — this is
+        // the one step in the flow that has a physical consequence.
+        rosterCodeImpact(to, function (impact) {
+            if (!impact || !impact.would_recoded) {
+                rosterPost('section_assign', { section: to });
+                return;
+            }
+            var body = impact.would_recoded + ' of the selected members will get a NEW member code '
+                + '(the letter follows the section), and their QR tiles will be regenerated. '
+                + (impact.already_correct ? impact.already_correct + ' already carry the right letter. ' : '')
+                + (impact.staff_skipped ? impact.staff_skipped + ' staff member(s) keep their code. ' : '')
+                + 'Printed cards carrying the old code will stop working.';
+            sysConfirm(body, function () {
+                rosterPost('section_assign', { section: to });
+            }, { tier: 'medium', title: 'Re-issue member codes?', confirmLabel: 'Move and re-code' });
+        });
+    }
+
+    // Ask the server how many codes would change for this selection.
+    function rosterCodeImpact(to, cb) {
+        var ids = rosterSelectedIds();
+        if (!ids.length) { cb(null); return; }
+        apiGet('action=code_impact&section=' + encodeURIComponent(to)
+                + '&member_ids=' + encodeURIComponent(JSON.stringify(ids)))
+            .then(function (d) {
+                cb((d && d.status === 'success') ? d.impact : null);
+            }).catch(function () { cb(null); });
     }
 
     function rosterUnassign() {
         rosterPost('section_unassign', {});
+    }
+
+    // Per-member section history — the profile record. Shows each stay in a
+    // section with the attendance earned WHILE in that section, so
+    // ህጻናት and ማዕከላዊያን are separate lines rather than one blended rate.
+    function rosterMemberHistory(id) {
+        if (!id) return;
+        apiGet('action=member_section_history&member_id=' + encodeURIComponent(id))
+            .then(function (d) {
+                if (!d || d.status !== 'success') { window.toast('Could not load this member\'s history.', 'e'); return; }
+                var m = d.member || {};
+                var html = '<div class="mz-hist-head"><div class="mz-hist-name amharic">' + esc(m.name || m.full_name) + '</div>'
+                    + '<div class="mz-hist-sub">' + esc(m.member_code || '') + ' · now: ' + esc(m.section || '—') + '</div></div>';
+                var by = d.by_section || [];
+                if (!by.length) {
+                    html += '<div class="mz-roster-empty"><i class="fa-solid fa-clock-rotate-left"></i>'
+                        + '<div>No section history recorded yet. It starts from the first move made here.</div></div>';
+                } else {
+                    html += '<table class="school-table"><thead><tr><th>Section</th><th>Period</th><th>Attended</th><th>Rate</th></tr></thead><tbody>'
+                        + by.map(function (r) {
+                            var period = fmtDate(r.from, 'short') + ' → ' + (r.to ? fmtDate(r.to, 'short') : 'now');
+                            return '<tr><td>' + esc(r.section) + (r.current ? ' <span class="mz-badge-un" style="border-style:solid">current</span>' : '') + '</td>'
+                                + '<td class="mz-hist-when">' + esc(period) + '</td>'
+                                + '<td>' + r.attended + ' / ' + r.marks + '</td>'
+                                + '<td>' + (r.rate == null ? '—' : r.rate + '%') + '</td></tr>';
+                        }).join('') + '</tbody></table>';
+                }
+                openGenericModal('mzMemberHistModal', 'Section history', html);
+            }).catch(function () { window.toast('Could not load this member\'s history.', 'e'); });
     }
 
     function rosterHistory() {
@@ -3958,7 +4030,8 @@
         rosterToggleAll: rosterToggleAll, rosterClearSel: rosterClearSel,
         rosterSearchInput: rosterSearchInput, rosterClearSearch: rosterClearSearch,
         rosterPage: rosterPage, rosterPerPage: rosterPerPage,
-        rosterMove: rosterMove, rosterUnassign: rosterUnassign,
+        rosterMove: rosterMove, rosterUnassign: rosterUnassign, rosterCodeImpact: rosterCodeImpact,
+        rosterMemberHistory: rosterMemberHistory,
         // overview
         loadOverview: loadOverview,
         migrateSchema: migrateSchema, reloadTakers: loadTakers, libReload: loadList,

@@ -117,6 +117,8 @@ require_once __DIR__ . '/backend/services/MezmurMediaService.php';
 // depth): art_upload/art_remove below call it directly.
 require_once __DIR__ . '/backend/services/MezmurArtService.php';
 require_once __DIR__ . '/backend/services/MezmurSectionService.php';
+require_once __DIR__ . '/backend/services/MemberSectionPeriodService.php';
+require_once __DIR__ . '/backend/services/MemberSectionChangeService.php';
 require_once __DIR__ . '/backend/services/MemberSearchService.php';
 
 use App\Services\MezmurAttendanceService;
@@ -1095,47 +1097,54 @@ try {
             }
             $whereSql = implode(' AND ', $where);
 
-            // ── ranked search over the shared engine ────────────
-            // MemberSearchService ranks Ethiopian + Latin text (fuzzy,
-            // prefix fan-out, exact-ID boost). If the engine is not
-            // deployed (no sqlite/vendor) we fall back to the same LIKE
-            // shape the rest of the module uses, so search never dies.
-            $ranked = null;
-            $engine = 'none';
+            // ── the shared core search engine is THE search path ──
+            // MemberSearchService ranks Ethiopian + Latin text (exact ID,
+            // prefix fan-out, fuzziness). This module has no bespoke
+            // matcher: if the engine is not deployed we say so instead of
+            // quietly serving a worse substring match that would make the
+            // same query behave differently here than in the directory.
+            $engine  = 'none';
+            $ranked  = null;
+            $stages  = [];
             if ($q !== '') {
+                $engine = 'ranked';
                 $ranked = \App\Services\MemberSearchService::searchRanked($q, 500, []);
-                if ($ranked !== null && isset($ranked['ids'])) {
-                    $engine = 'ranked';
-                    $ids = array_values(array_map('intval', $ranked['ids']));
-                    if ($ids === []) {
-                        // Honest empty result: never fall through to an
-                        // unfiltered listing when the engine found nothing.
-                        mezmur_respond([
-                            'status'  => 'success',
-                            'engine'  => $engine,
-                            'section' => $section,
-                            'items'   => [],
-                            'total'   => 0,
-                            'page'    => 1,
-                            'pages'   => 1,
-                            'summary' => $summary,
-                        ]);
-                    }
-                    // Intersect with the section filter via SQL, then
-                    // restore the engine's rank order in PHP.
-                    $ph = implode(',', array_fill(0, count($ids), '?'));
-                    $where[] = "id IN ($ph)";
-                    $types .= str_repeat('i', count($ids));
-                    foreach ($ids as $id) { $params[] = $id; }
-                    $whereSql = implode(' AND ', $where);
-                } else {
-                    $engine = 'like';
-                    $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_substr($q, 0, 100)) . '%';
-                    $where[] = "(student_name LIKE ? OR father_name LIKE ? OR full_name_am LIKE ? OR member_code LIKE ?)";
-                    $types .= 'ssss';
-                    array_push($params, $like, $like, $like, $like);
-                    $whereSql = implode(' AND ', $where);
+                if ($ranked === null || !isset($ranked['ids'])) {
+                    // Engine unavailable (missing sqlite ext / vendor / index).
+                    mezmur_respond([
+                        'status'  => 'error',
+                        'code'    => 'SEARCH_ENGINE_UNAVAILABLE',
+                        'message' => 'The member search index is not available on this server. '
+                                   . 'Ask an administrator to build it (Admin → Search index), '
+                                   . 'or narrow the list by section instead.',
+                        'engine'  => 'unavailable',
+                        'summary' => $summary,
+                    ]);
                 }
+                $stages = (array)($ranked['stages'] ?? []);
+                $ids = array_values(array_map('intval', $ranked['ids']));
+                if ($ids === []) {
+                    // Honest empty result: never fall through to an
+                    // unfiltered listing when the engine found nothing.
+                    mezmur_respond([
+                        'status'  => 'success',
+                        'engine'  => $engine,
+                        'stages'  => $stages,
+                        'section' => $section,
+                        'items'   => [],
+                        'total'   => 0,
+                        'page'    => 1,
+                        'pages'   => 1,
+                        'summary' => $summary,
+                    ]);
+                }
+                // Intersect with the section filter via SQL, then restore
+                // the engine's rank order in PHP (SQL cannot express it).
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $where[] = "id IN ($ph)";
+                $types .= str_repeat('i', count($ids));
+                foreach ($ids as $id) { $params[] = $id; }
+                $whereSql = implode(' AND ', $where);
             }
 
             $total = 0;
@@ -1192,6 +1201,7 @@ try {
             mezmur_respond([
                 'status'  => 'success',
                 'engine'  => $engine,
+                'stages'  => $stages,
                 'section' => $section,
                 'items'   => $items,
                 'total'   => $total,
@@ -1199,6 +1209,52 @@ try {
                 'per_page'=> $perPage,
                 'pages'   => max(1, (int)ceil($total / $perPage)),
                 'summary' => $summary,
+            ]);
+        }
+
+        // GET action=member_section_history&member_id=N
+        //   The profile record: which section the member was in, when, and
+        //   how they attended while they were in each one. This is what
+        //   makes "ህጻናት attendance" and "ማዕከላዊያን attendance" separate rows
+        //   instead of one blended lifetime rate.
+        case 'member_section_history': {
+            $memberId = (int)($_GET['member_id'] ?? 0);
+            if ($memberId <= 0) {
+                mezmur_respond(['status' => 'error', 'message' => 'A member is required.']);
+            }
+            $stmt = $conn->prepare(
+                'SELECT id, member_code, student_name, father_name, full_name_am,
+                        current_section, age_group, status
+                 FROM members WHERE id = ? LIMIT 1'
+            );
+            $member = null;
+            if ($stmt) {
+                $stmt->bind_param('i', $memberId);
+                $stmt->execute();
+                $member = $stmt->get_result()->fetch_assoc();
+                $stmt->close();
+            }
+            if (!$member) {
+                mezmur_respond(['status' => 'error', 'message' => 'Member not found.']);
+            }
+            $periods = \App\Services\MemberSectionPeriodService::forMember($conn, $memberId);
+            $bySection = \App\Services\MemberSectionPeriodService::attendanceBySection($conn, $memberId);
+            mezmur_respond([
+                'status' => 'success',
+                'member' => [
+                    'id'          => (int)$member['id'],
+                    'member_code' => (string)($member['member_code'] ?? ''),
+                    'name'        => trim((string)($member['student_name'] ?? '') . ' ' . (string)($member['father_name'] ?? '')),
+                    'full_name'   => (string)($member['full_name_am'] ?? ''),
+                    'section'     => \App\Services\MemberCategory::canonicalizeSection(
+                        (string)($member['current_section'] ?? ''),
+                        (string)($member['age_group'] ?? '')
+                    ),
+                    'status'      => (string)($member['status'] ?? ''),
+                ],
+                'periods'    => $periods,
+                'by_section' => $bySection,
+                'has_history'=> $periods !== [],
             ]);
         }
 
@@ -1255,8 +1311,33 @@ try {
                 'message' => $result['message'],
                 'moved'   => (int)($result['moved'] ?? 0),
                 'skipped' => (int)($result['skipped'] ?? 0),
+                'recoded' => (int)($result['recoded'] ?? 0),
                 'details' => $result['details'] ?? [],
                 'summary' => MezmurSectionService::summary($conn),
+            ]);
+        }
+
+        // GET action=code_impact&section=X&member_ids[]=…  (or &from=section)
+        //   "18 of these 40 members will get a new code." Shown before the
+        //   operator commits, because a code change invalidates a printed
+        //   card and its QR payload.
+        case 'code_impact': {
+            $rawIds = $_GET['member_ids'] ?? [];
+            if (is_string($rawIds)) {
+                $decoded = json_decode($rawIds, true);
+                $rawIds = is_array($decoded) ? $decoded : [];
+            }
+            $ids = [];
+            if (is_array($rawIds)) {
+                foreach ($rawIds as $id) {
+                    $id = (int)$id;
+                    if ($id > 0) { $ids[] = $id; }
+                }
+            }
+            $to = trim((string)($_GET['section'] ?? ''));
+            mezmur_respond([
+                'status' => 'success',
+                'impact' => \App\Services\MemberSectionChangeService::previewCodeImpact($conn, $ids, $to),
             ]);
         }
 

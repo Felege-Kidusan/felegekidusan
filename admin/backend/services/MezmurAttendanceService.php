@@ -27,6 +27,7 @@ namespace App\Services;
 
 require_once __DIR__ . '/MemberCategory.php';
 require_once __DIR__ . '/DepartmentStatusService.php';
+require_once __DIR__ . '/MemberSectionPeriodService.php';
 
 final class MezmurAttendanceService
 {
@@ -779,7 +780,14 @@ final class MezmurAttendanceService
         $held = self::daysHeld($conn, $w, $programType);
 
         [$pJoin, $pType] = self::programJoinFilter($programType);
-        $secExpr = MemberCategory::sqlSectionExpr('m', 'current_section', 'age_group');
+
+        // Point-in-time section: attribute each mark to the section the
+        // member was in ON THE MARK'S DATE, not to whichever section they
+        // hold today. Without this, moving a member re-writes last term's
+        // figures for the section they left (sql/108).
+        $pointInTime = MemberSectionPeriodService::sectionOnDateSql($conn, 'a.member_id', 'a.attendance_date');
+        $current     = MemberCategory::sqlSectionExpr('m', 'current_section', 'age_group');
+        $secExpr = $pointInTime !== '' ? $pointInTime : $current;
 
         $sql = "
             SELECT $secExpr AS section,

@@ -1660,3 +1660,14 @@ body.page-mezmur button:active { opacity: .82; }
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
     }
 }
+
+/* Section-history modal + inline "history" link (in the roster row) */
+.mz-linkish {
+    background: none; border: 0; padding: 0; margin: 0;
+    color: var(--school-primary-light, #8B2030);
+    text-decoration: underline; cursor: pointer; font: inherit; font-size: inherit;
+}
+.mz-linkish:hover { text-decoration: none; }
+.mz-hist-head { margin-bottom: .75rem; }
+.mz-hist-name { font-weight: 700; font-size: 1rem; }
+.mz-hist-sub { font-size: .78rem; color: var(--school-text-dim, #64748b); }
