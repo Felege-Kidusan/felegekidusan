@@ -728,6 +728,49 @@ class SharedSectionRosterTests(unittest.TestCase):
         self.assertIn("min(self::MAX_PER_PAGE", self.lib)
         self.assertIn("LIMIT ? OFFSET ?", self.lib)
 
+    # ── the endpoint must actually load what it calls ─────────────
+    def test_endpoint_requires_every_service_it_calls(self):
+        """This project has NO autoloader — a `use` statement only creates
+        an alias. The endpoint originally required only config.php, so the
+        very first SectionRosterService::DEPARTMENTS threw "Class not
+        found" and every roster request died as an unexpected server fault.
+        `php -l` cannot catch this; only an explicit check can."""
+        for svc in ("SectionRosterService", "MemberCategory",
+                    "MezmurSectionService", "MemberSearchService",
+                    "DepartmentStatusService"):
+            self.assertIn(
+                "require_once __DIR__ . '/backend/services/%s.php';" % svc,
+                self.svc,
+                f"{svc} is referenced but never loaded by the endpoint",
+            )
+
+    def test_endpoint_is_in_the_dependency_closure_guard(self):
+        guard = (ROOT / "tests/security/test_class_dependency_closure.py").read_text(encoding="utf-8")
+        self.assertIn('"admin/api_section_roster.php"', guard,
+                      "the endpoint must be covered by the no-autoloader guard")
+
+    # ── the nav entry must be reachable in the desktop sidebar ────
+    def test_the_nav_entry_is_in_the_desktop_sidebar(self):
+        """A button in the mobile bottom nav is not enough: on desktop the
+        only navigation is <aside>. Both dashboards shipped the roster with
+        no way to open it on a wide screen."""
+        for name, src in (("hr", self.hr), ("info", self.info)):
+            aside_start = src.index("<aside")
+            aside_end = src.index("</aside>")
+            aside = src[aside_start:aside_end]
+            self.assertIn('data-section="sections"', aside,
+                          f"{name}: the Sections entry is not inside <aside>")
+
+    def test_sidebar_entries_are_wired_like_their_neighbours(self):
+        """They must be plain [data-section] anchors: the dashboards bind
+        document.querySelectorAll('[data-section]') once at load."""
+        for name, src in (("hr", self.hr), ("info", self.info)):
+            aside = src[src.index("<aside"):src.index("</aside>")]
+            idx = aside.index('data-section="sections"')
+            window = aside[idx:idx + 400]
+            self.assertIn("mobile-touch-target", window,
+                          f"{name}: entry is missing the shared nav classes")
+
     def test_select_all_is_still_whole_bucket(self):
         """`section_ids` must not page: a batch move of hundreds cannot
         silently act on the 50 rows that happen to be on screen."""
