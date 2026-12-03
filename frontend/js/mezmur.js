@@ -101,6 +101,20 @@
         if (window.DangerConfirm && window.DangerConfirm.ask) {
             var o = opts || { tier: 'low', title: body, confirmLabel: 'Continue' };
             if (!o.title) o.title = body;
+            // HIGH/MEDIUM are three-step, and step 2 draws its body from
+            // `consequences` and keeps its button disabled until that is an
+            // array. A caller that passes only prose would strand the user on
+            // "Checking what will be affected…” with no way forward, so fall
+            // back to the sentence we already have.
+            if (o.tier && o.tier !== 'low') {
+                var hasList = Array.isArray(o.consequences) || typeof o.consequences === 'function';
+                if (!hasList) {
+                    o.consequences = [o.summary || body];
+                }
+                if (!Array.isArray(o.fallbackConsequences)) {
+                    o.fallbackConsequences = [o.summary || body];
+                }
+            }
             window.DangerConfirm.ask(o).then(function (r) { if (r && onYes) onYes(r); });
             return;
         }
@@ -3939,7 +3953,22 @@
                 + 'Printed cards carrying the old code will stop working.';
             sysConfirm(body, function () {
                 rosterPost('section_assign', { section: to });
-            }, { tier: 'medium', title: 'Re-issue member codes?', confirmLabel: 'Move and re-code' });
+            }, {
+                tier: 'medium',
+                title: 'Re-issue member codes?',
+                summary: 'These members move to ' + to + ', and their code letter follows the section.',
+                // A 'medium' dialog renders step 2 from this list and keeps its
+                // button DISABLED while it is absent. Passing prose alone left
+                // the user stuck on "Checking what will be affected…" forever.
+                consequences: [
+                    impact.would_recoded + ' member(s) get a NEW code — the letter follows the section.',
+                    'Their QR tiles are regenerated from the new code.',
+                    'Any printed card carrying the old code stops working.',
+                    (impact.already_correct || 0) + ' already carry the right letter, so they are unchanged.',
+                    (impact.staff_skipped || 0) + ' staff member(s) keep their code — a staff prefix encodes position, not section.'
+                ],
+                confirmLabel: 'Move and re-code'
+            });
         });
     }
 

@@ -244,5 +244,45 @@ class SectionPeriodRegressionTests(unittest.TestCase):
         self.assertIn("mezmur_attendance", m23)
 
 
+
+class ConfirmDialogContractTests(unittest.TestCase):
+    """The roster's re-code confirmation hung at "Checking what will be
+    affected…" because a MEDIUM DangerConfirm renders step 2 from
+    `consequences` and keeps its button disabled until that is an array.
+    These pin the contract at both ends so it cannot regress.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.dc = open(os.path.join(root, "admin", "js", "danger_confirm.js"), encoding="utf-8").read()
+
+    def test_danger_confirm_disables_step_two_without_consequences(self):
+        """Documents the dependency we are coding against."""
+        self.assertIn("consequences === null ? ' disabled'", self.dc)
+        self.assertIn("Checking what will be affected", self.dc)
+
+    def test_wrapper_supplies_consequences_for_multi_step_tiers(self):
+        fn = re.search(r"function sysConfirm\(.*?\n    \}", self.js, re.S).group(0)
+        self.assertIn("o.tier !== 'low'", fn, "wrapper must special-case multi-step tiers")
+        self.assertIn("o.consequences = [o.summary || body]", fn,
+                      "prose-only callers must be given a consequences list")
+        self.assertIn("fallbackConsequences", fn)
+
+    def test_low_tier_is_not_given_a_synthetic_list(self):
+        fn = re.search(r"function sysConfirm\(.*?\n    \}", self.js, re.S).group(0)
+        guard = fn.split("o.tier !== 'low'")[1].split("window.DangerConfirm.ask")[0]
+        self.assertIn("return", fn)
+        self.assertNotIn("consequences =", guard.replace("o.consequences", ""))
+
+    def test_recode_confirm_passes_a_real_consequences_array(self):
+        block = re.search(r"title: 'Re-issue member codes\?'(.*?)\}\);", self.js, re.S).group(1)
+        self.assertIn("consequences: [", block,
+                      "the re-code dialog must pass a consequences array")
+        self.assertIn("would_recoded", block, "it should report the real count")
+        self.assertNotRegex(block, r"consequences:\s*null")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
