@@ -210,11 +210,77 @@
         }
     }
 
-    Roster.prototype.url  = function (q) { return window.api.get('api_section_roster.php?' + q); };
+    // ── transport ────────────────────────────────────────────────
+    // Plain fetch, same-origin, exactly like admin/js/paginated-list.js.
+    //
+    // The component must NOT depend on window.api: that lives only in
+    // frontend/js/core.js, which the HR and Information dashboards never
+    // load (they are standalone Tailwind pages). Calling window.api there
+    // threw a TypeError synchronously — before any promise existed — so
+    // the roster silently rendered an empty board and an empty list with
+    // no error anywhere. Self-contained transport removes that whole
+    // class of failure, and matches what every other shared admin script
+    // on these pages already does.
+
+    var API_URL = 'api_section_roster.php';
+
+    function request(method, query, body) {
+        var url = API_URL + (query ? '?' + query : '');
+        var opts = {
+            method: method,
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' }
+        };
+        if (method === 'POST') {
+            opts.headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+            opts.body = body;
+        }
+        return fetch(url, opts).then(function (response) {
+            return response.text().then(function (raw) {
+                var data;
+                try {
+                    data = JSON.parse(raw);
+                } catch (parseErr) {
+                    // Never let a non-JSON body (an HTML error page, a
+                    // redirect to login) look like an empty roster.
+                    throw new Error('Server returned an invalid response (HTTP '
+                        + response.status + ').');
+                }
+                return data;
+            });
+        });
+    }
+
+    /** GET helper — kept as url(query) so call sites read the same. */
+    Roster.prototype.url = function (q) {
+        return request('GET', q);
+    };
+
+    /**
+     * POST helper. The CSRF token is required by the endpoint
+     * (requireCsrfForPost) and these dashboards expose it as the
+     * global CSRF_TOKEN / the meta tag, not via core.js.
+     */
     Roster.prototype.post = function (p) {
         p.dept = this.dept;
-        return window.api.post('api_section_roster.php', p);
+        var token = csrfToken();
+        if (token) p.csrf_token = token;
+        var pairs = [];
+        Object.keys(p).forEach(function (k) {
+            var v = p[k];
+            if (v === undefined || v === null) return;
+            pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
+        });
+        return request('POST', '', pairs.join('&'));
     };
+
+    function csrfToken() {
+        if (typeof window.CSRF_TOKEN === 'string' && window.CSRF_TOKEN) {
+            return window.CSRF_TOKEN;
+        }
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? (meta.getAttribute('content') || '') : '';
+    }
 
     // ── scaffolding ──────────────────────────────────────────────
 
@@ -319,7 +385,17 @@
                     self.renderBoard(d);
                 }
             })
-            .catch(function () { /* the board is decorative; the list is the truth */ });
+            .catch(function (e) {
+                // The board used to swallow this. When the request layer
+                // itself was broken, that produced a completely blank
+                // panel with no error anywhere — a stuck UI reported as
+                // nothing at all. Say so instead.
+                if (self.el.board) {
+                    self.el.board.innerHTML = '<div class="fkss-empty">'
+                        + esc((e && e.message) || 'Could not load section counts.')
+                        + '</div>';
+                }
+            });
     };
 
     Roster.prototype.renderBoard = function (d) {
@@ -483,7 +559,13 @@
     Roster.prototype.renderPager = function () {
         if (!this.el.pager) return;
         var st = this.state, el = this.el.pager;
-        if (!st.total) { el.innerHTML = ''; return; }
+        if (!st.total) {
+            // A zero total used to blank the pager entirely, so a failed
+            // or empty load looked like a page with no controls at all.
+            // Show "Showing 0 of 0" so the state is legible.
+            el.innerHTML = '<div class="fkss-pager-info">Showing 0\u20130 of 0</div>';
+            return;
+        }
 
         var shown = (st.items || []).length;
         var from = shown ? 1 : 0;

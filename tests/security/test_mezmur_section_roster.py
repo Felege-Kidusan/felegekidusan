@@ -749,6 +749,51 @@ class SharedSectionRosterTests(unittest.TestCase):
         self.assertIn('"admin/api_section_roster.php"', guard,
                       "the endpoint must be covered by the no-autoloader guard")
 
+    # ── transport: no dependency on a script these pages never load ──
+    def test_component_does_not_depend_on_window_api(self):
+        """window.api exists only in frontend/js/core.js. The HR and
+        Information dashboards never load core.js, so calling window.api
+        threw a TypeError SYNCHRONOUSLY — before any promise existed — and
+        the roster rendered an empty board with no error anywhere. The
+        component must own its transport."""
+        code = re.sub(r"/\*.*?\*/", "", self.js, flags=re.S)
+        code = re.sub(r"(?m)//.*$", "", code)
+        self.assertNotIn("window.api.", code,
+                         "the shared component must not call window.api")
+        self.assertIn("fetch(", code, "the component must do its own fetch")
+
+    def test_transport_matches_the_shared_admin_pattern(self):
+        """Same shape as admin/js/paginated-list.js, which the dashboards
+        already rely on for their member tables."""
+        self.assertIn("credentials: 'same-origin'", self.js)
+        self.assertIn("'Accept': 'application/json'", self.js)
+
+    def test_post_is_form_encoded_with_csrf(self):
+        """requireCsrfForPost() rejects a write without a token, and these
+        dashboards expose it as CSRF_TOKEN / the meta tag, not via core.js."""
+        self.assertIn("application/x-www-form-urlencoded", self.js)
+        self.assertIn("csrf_token", self.js)
+        self.assertIn("function csrfToken", self.js)
+        self.assertIn("meta[name=\"csrf-token\"]", self.js)
+
+    def test_a_failed_board_is_visible_not_swallowed(self):
+        """It used to catch and discard the error, so a broken transport
+        produced a completely blank panel."""
+        self.assertNotIn("/* the board is decorative; the list is the truth */",
+                         self.js,
+                         "the board must report a failure, not discard it")
+        self.assertIn("Could not load section counts.", self.js)
+
+    def test_a_zero_total_still_shows_the_pager(self):
+        """A blank pager made an empty/failed load look like a page with no
+        controls at all."""
+        pager = re.search(r"Roster\.prototype\.renderPager = function \(\) \{.*?\n    \};",
+                          self.js, re.S).group(0)
+        early = pager[pager.index("if (!st.total)"):]
+        early = early[:early.index("return") + 10]
+        self.assertIn("Showing 0", early,
+                      "an empty result must still state its range")
+
     # ── the nav entry must be reachable in the desktop sidebar ────
     def test_the_nav_entry_is_in_the_desktop_sidebar(self):
         """A button in the mobile bottom nav is not enough: on desktop the
