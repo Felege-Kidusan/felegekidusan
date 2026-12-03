@@ -21,7 +21,7 @@ require_once __DIR__ . '/../../config.php';
 
 $pageTitle  = 'Mezmur Department';
 $pageScript = 'mezmur';
-$pageScripts = ['mezmur_player'];
+$pageScripts = ['mezmur_player', 'section_roster_loader'];
 $bodyClass  = 'page-mezmur';
 
 // Only mezmur staff and admins may open the mezmur dashboard.
@@ -460,79 +460,27 @@ ob_start();
             </section>
 
             <!-- ═══ ANALYTICS SECTION ═══ -->
-            <!-- ═══ SECTION ROSTER — assign / promote / unassign ═══ -->
-            <section id="section-roster" class="school-section" data-section="roster">
+            <!-- ════════════════════════════════════════════════════════
+                 SECTION ROSTER — the SHARED roster, not a Mezmur copy.
+                 The sections are the Sunday school's global age buckets
+                 (ህጻናት / ማዕከላዊያን / ወጣቶች), so this board and the HR and
+                 Information dashboards' boards are the same feature over
+                 the same rows. A move made here is visible there instantly.
 
+                 Renderer: admin/js/section_roster.js (FKSSSectionRoster)
+                 Endpoint: admin/api_section_roster.php?dept=mezmur
+            ════════════════════════════════════════════════════════ -->
+            <section id="section-roster" class="school-section" data-section="roster">
                 <div class="page-head">
                     <div>
                         <h2><i class="fa-solid fa-users-gear"></i> Section Roster</h2>
-                        <div class="page-head-sub">Pick members, then move them to another section — or unassign them. Changes are audited.</div>
-                    </div>
-                    <div class="page-head-actions">
-                        <button class="btn-secondary" type="button" onclick="Mezmur.rosterRefresh()"><i class="fa-solid fa-sync"></i> Refresh</button>
-                        <button class="btn-secondary" type="button" onclick="Mezmur.rosterHistory()" title="Recent section moves"><i class="fa-solid fa-clock-rotate-left"></i> History</button>
-                    </div>
-                </div>
-
-                <!-- Section board: click a lane to load its roster -->
-                <div id="mzSecBoard" class="mz-sec-board" role="group" aria-label="Sections"></div>
-
-                <!-- Workspace: filter + list + action bar -->
-                <div class="school-card mz-roster-card">
-
-                    <!-- Toolbar -->
-                    <div class="mz-roster-toolbar">
-                        <div class="mz-roster-search">
-                            <i class="fa-solid fa-magnifying-glass"></i>
-                            <input id="mzRosterQ" type="search" autocomplete="off"
-                                   placeholder="Search name, father's name or member code…"
-                                   aria-label="Search members"
-                                   oninput="Mezmur.rosterSearchInput()">
-                            <button type="button" class="mz-roster-clear" id="mzRosterClear"
-                                    onclick="Mezmur.rosterClearSearch()" aria-label="Clear search"
-                                    style="display:none;"><i class="fa-solid fa-xmark"></i></button>
-                        </div>
-                        <label class="mz-roster-check" title="Select every row on this page">
-                            <input type="checkbox" id="mzRosterAll" onchange="Mezmur.rosterToggleAll(this.checked)">
-                            <span>This page (<b id="mzRosterCount">0</b>)</span>
-                        </label>
-                        <button type="button" class="btn-secondary btn-sm mz-roster-selall" id="mzRosterSelectAll"
-                                onclick="Mezmur.rosterSelectAllInSection()" hidden>
-                            Select all in this section
-                        </button>
-                        <select id="mzRosterPerPage" class="school-input mz-roster-pp"
-                                aria-label="Rows per page" onchange="Mezmur.rosterPerPage(this.value)">
-                            <option value="50">50 / page</option>
-                            <option value="100">100 / page</option>
-                            <option value="200">200 / page</option>
-                        </select>
-                    </div>
-
-                    <!-- Sticky action bar: appears when a selection exists -->
-                    <div id="mzRosterBar" class="mz-roster-bar" hidden>
-                        <div class="mz-roster-bar-count"><b id="mzRosterSelCount">0</b> selected</div>
-                        <div class="mz-roster-bar-actions">
-                            <label class="visually-hidden" for="mzRosterTarget">Move to</label>
-                            <select id="mzRosterTarget" class="school-input"></select>
-                            <button class="btn-primary" type="button" onclick="Mezmur.rosterMove()">
-                                <i class="fa-solid fa-arrow-right-arrow-left"></i> Move
-                            </button>
-                            <button class="btn-secondary" type="button" onclick="Mezmur.rosterUnassign()"
-                                    title="Remove these members from their section — they appear under Unassigned">
-                                <i class="fa-solid fa-user-slash"></i> Unassign
-                            </button>
-                            <button class="btn-secondary" type="button" onclick="Mezmur.rosterClearSel()">
-                                <i class="fa-solid fa-xmark"></i> Clear
-                            </button>
+                        <div class="page-head-sub">
+                            Pick members, then move them to another section — or unassign them.
+                            Changes are audited. The same roster is used by HR and Information.
                         </div>
                     </div>
-
-                    <!-- List -->
-                    <div id="mzRosterList" class="table-shell mz-roster-list" aria-live="polite"></div>
-
-                    <!-- Pager -->
-                    <div id="mzRosterPager" class="mz-roster-pager"></div>
                 </div>
+                <div id="fkssSectionRosterHost"></div>
             </section>
 
             <section id="section-analytics" class="school-section" data-section="analytics">

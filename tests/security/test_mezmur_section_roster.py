@@ -31,6 +31,9 @@ class SectionRosterContractTests(unittest.TestCase):
         cls.api = (ROOT / "admin/api_mezmur.php").read_text(encoding="utf-8")
         cls.page = (ROOT / "frontend/pages/mezmur_dept.php").read_text(encoding="utf-8")
         cls.js = (ROOT / "frontend/js/mezmur.js").read_text(encoding="utf-8")
+        # The section roster moved to ONE shared component used by the
+        # Mezmur, HR and Information dashboards.
+        cls.rosterjs = (ROOT / "admin/js/section_roster.js").read_text(encoding="utf-8")
         cls.cat = (ROOT / "admin/backend/services/MemberCategory.php").read_text(encoding="utf-8")
         cls.css = (ROOT / "themes/components.css").read_text(encoding="utf-8")
 
@@ -157,24 +160,38 @@ class SectionRosterContractTests(unittest.TestCase):
         self.assertIn("<span>Roster</span>", self.page, "mobile bottom nav entry missing")
 
     def test_lazy_loaded(self):
+        """The tab mounts the shared roster only when it is opened."""
         self.assertIn("roster: false", self.js)
-        self.assertRegex(self.js, r"name === 'roster' && !tabLoaded\.roster")
+        self.assertRegex(self.js, r"name === 'roster'")
+        self.assertIn("FKSSRosterReady", self.js,
+                      "the tab must mount the shared component, not a private engine")
+        # Someone else may have restored the tab; mount() is idempotent
+        # so re-entering it must not lose the operator's place.
+        self.assertIn("mounted[dept]", self.rosterjs,
+                      "mount() must be idempotent per department")
 
     def test_selection_survives_paging(self):
         """`roster.sel` must be a map that is NOT cleared by rosterLoad()."""
-        load = re.search(r"function rosterLoad\(append\)\s*\{(.*?)\n    \}", self.js, re.S).group(1)
-        self.assertNotIn("roster.sel = {}", load,
+        load = re.search(r"Roster\.prototype\.load = function \(append\) \{(.*?)\n    \};",
+                         self.rosterjs, re.S).group(1)
+        self.assertNotIn("st.sel = {}", load,
                          "paging/filtering must not discard the selection")
-        self.assertIn("sel: {}", self.js, "roster.sel must be a map keyed by member id")
+        self.assertIn("sel: {}", self.rosterjs, "selection must be a map keyed by member id")
 
     def test_search_is_debounced(self):
-        self.assertIn("function rosterSearchInput", self.js)
-        self.assertRegex(self.js, r"setTimeout\(function \(\) \{[^}]*rosterLoad\(\)")
+        self.assertIn("Roster.prototype.onSearchInput", self.rosterjs)
+        self.assertRegex(self.rosterjs, r"setTimeout\(function \(\) \{[^}]*self\.load\(false\)",
+                         "typing must not fire a request per keystroke")
 
     def test_actions_exposed_on_the_module(self):
-        for fn in ("rosterMove", "rosterUnassign", "rosterToggle",
-                   "rosterToggleAll", "rosterPickSection", "rosterHistory"):
-            self.assertIn(fn + ":", self.js, f"Mezmur.{fn} is not exported")
+        """Every action the UI needs must be reachable on the component."""
+        for fn in ("move", "unassign", "toggle", "toggleAll",
+                   "pickSection", "showHistory", "selectAllInSection",
+                   "loadMore", "setPerPage", "clearSelection"):
+            self.assertIn("Roster.prototype." + fn, self.rosterjs,
+                          f"the roster component is missing {fn}()")
+        self.assertIn("window.FKSSSectionRoster", self.rosterjs,
+                      "the component must register itself for all three dashboards")
 
     def test_css_is_mobile_first(self):
         self.assertIn(".mz-sec-board", self.css)
@@ -259,6 +276,7 @@ class ConfirmDialogContractTests(unittest.TestCase):
     def setUpClass(cls):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.rosterjs = open(os.path.join(root, "admin", "js", "section_roster.js"), encoding="utf-8").read()
         cls.dc = open(os.path.join(root, "admin", "js", "danger_confirm.js"), encoding="utf-8").read()
 
     def test_danger_confirm_disables_step_two_without_consequences(self):
@@ -282,10 +300,11 @@ class ConfirmDialogContractTests(unittest.TestCase):
     def test_move_needs_no_danger_dialog(self):
         """A section move now changes nothing irreversible — no code, no QR —
         so it must not raise a re-code confirmation at all."""
-        move = re.search(r"function rosterMove\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        move = re.search(r"Roster\.prototype\.move = function \(\) \{.*?\n    \};",
+                         self.rosterjs, re.S).group(0)
         self.assertNotIn("sysConfirm", move,
                          "a move is no longer destructive; do not gate it")
-        self.assertIn("rosterPost('section_assign'", move)
+        self.assertIn("action: 'section_assign'", move)
 
 
 class CardLongevityTests(unittest.TestCase):
@@ -302,6 +321,7 @@ class CardLongevityTests(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         cls.svc = open(os.path.join(root, "admin", "backend", "services", "MemberSectionChangeService.php"), encoding="utf-8").read()
         cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.rosterjs = open(os.path.join(root, "admin", "js", "section_roster.js"), encoding="utf-8").read()
         cls.api = open(os.path.join(root, "admin", "api_mezmur.php"), encoding="utf-8").read()
         cls.member_php = open(os.path.join(root, "member.php"), encoding="utf-8").read()
 
@@ -343,7 +363,11 @@ class CardLongevityTests(unittest.TestCase):
 
     def test_section_letter_is_derived_not_stored(self):
         """The letter the user sees must come from the CURRENT section."""
-        self.assertIn("function sectionLetter(", self.js)
+        self.assertIn("'letter' =>", (ROOT / "admin/backend/services/MemberCategory.php")
+                      .read_text(encoding="utf-8"),
+                      "the letter must be derived from the section, server-side")
+        self.assertIn("letterFor", (ROOT / "admin/backend/services/MemberCategory.php")
+                      .read_text(encoding="utf-8"))
         self.assertIn("if (s.indexOf('ህጻናት') !== -1", self.js)
         self.assertIn("if (s.indexOf('ማዕከላዊ') !== -1", self.js)
         self.assertIn("if (s.indexOf('ወጣት') !== -1", self.js)
@@ -358,6 +382,7 @@ class SelectAllScopeTests(unittest.TestCase):
     def setUpClass(cls):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.rosterjs = open(os.path.join(root, "admin", "js", "section_roster.js"), encoding="utf-8").read()
         cls.page = open(os.path.join(root, "frontend", "pages", "mezmur_dept.php"), encoding="utf-8").read()
         cls.api = open(os.path.join(root, "admin", "api_mezmur.php"), encoding="utf-8").read()
 
@@ -366,29 +391,34 @@ class SelectAllScopeTests(unittest.TestCase):
         self.assertIn("SELECT id FROM members WHERE", self.api)
 
     def test_select_all_in_section_is_a_real_fetch(self):
-        fn = re.search(r"function rosterSelectAllInSection\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        fn = re.search(r"Roster\.prototype\.selectAllInSection = function \(\) \{.*?\n    \};",
+                       self.rosterjs, re.S).group(0)
         self.assertIn("action=section_ids", fn, "ids must come from the server, not the page")
-        self.assertIn("roster.sel = {}", fn)
-        self.assertIn("roster.allInSection = true", fn)
+        self.assertIn("sel = {}", fn)
+        self.assertIn("allInSection = true", fn)
 
     def test_page_checkbox_stays_page_scoped(self):
-        fn = re.search(r"function rosterToggleAll\(on\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-        self.assertIn("roster.allInSection = false", fn)
+        fn = re.search(r"Roster\.prototype\.toggleAll = function \(on\) \{.*?\n    \};",
+                       self.rosterjs, re.S).group(0)
+        self.assertIn("allInSection = false", fn)
         self.assertNotIn("section_ids", fn)
 
     def test_bucket_selection_is_reset_when_the_view_changes(self):
         """A stale flag would move members the operator can no longer see."""
-        for fn in ("rosterPickSection", "rosterClearSearch", "rosterClearSel"):
-            body = re.search(r"function " + fn + r"\([^)]*\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-            self.assertIn("roster.allInSection = false", body, f"{fn} must clear the bucket flag")
+        for fn in ("pickSection", "clearSearch", "clearSelection", "toggleAll"):
+            body = re.search(r"Roster\.prototype\." + fn + r" = function \([^)]*\) \{.*?\n    \};",
+                             self.rosterjs, re.S).group(0)
+            self.assertIn("allInSection = false", body, f"{fn}() must clear the bucket flag")
 
     def test_the_control_exists_in_the_page(self):
-        self.assertIn('id="mzRosterSelectAll"', self.page)
-        self.assertIn("Mezmur.rosterSelectAllInSection()", self.page)
+        """The component renders its own markup, so the control lives there."""
+        self.assertIn("SelectAll", self.rosterjs)
+        self.assertIn("selectAllInSection();", self.rosterjs,
+                      "the control must be wired to the real fetch")
 
     def test_the_two_controls_are_labelled_differently(self):
-        self.assertIn("This page", self.page)
-        self.assertIn("in this section", self.js)
+        self.assertIn("This page", self.rosterjs)
+        self.assertIn("in this section", self.rosterjs)
 
 
 
@@ -404,16 +434,20 @@ class MemberIdsTransportTests(unittest.TestCase):
     def setUpClass(cls):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.rosterjs = open(os.path.join(root, "admin", "js", "section_roster.js"), encoding="utf-8").read()
         cls.api = open(os.path.join(root, "admin", "api_mezmur.php"), encoding="utf-8").read()
         cls.core = open(os.path.join(root, "frontend", "js", "core.js"), encoding="utf-8").read()
 
     def test_client_sends_ids_as_json(self):
         """The wire format the UI uses must survive FormData flattening."""
-        post = re.search(r"function rosterPost\(action, extra\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-        self.assertIn("JSON.stringify(ids)", post,
+        self.assertIn("JSON.stringify(ids)", self.rosterjs,
                       "member_ids must be JSON-encoded before apiPost")
-        self.assertNotRegex(post, r"member_ids:\s*ids\b",
+        self.assertNotRegex(self.rosterjs, r"member_ids:\s*ids\b",
                             "a raw array is stringified to '1,2,3' by FormData")
+        # Both writers must use it — a second, unencoded caller would
+        # reproduce the original bug for unassign only.
+        self.assertEqual(self.rosterjs.count("JSON.stringify(ids)"), 2,
+                         "move() AND unassign() must both JSON-encode")
 
     def test_formdata_really_does_stringify_arrays(self):
         """Documents WHY the JSON encoding is required — if core.js ever starts
@@ -441,10 +475,18 @@ class MemberIdsTransportTests(unittest.TestCase):
     def test_selection_is_scoped_to_its_section(self):
         """Ids from one bucket must never be sent with another bucket's
         `expected`, which would move members the operator cannot see."""
-        fn = re.search(r"function rosterPickSection\(sec\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-        self.assertIn("roster.sel = {}", fn,
+        fn = re.search(r"Roster\.prototype\.pickSection = function \(sec\) \{.*?\n    \};",
+                       self.rosterjs, re.S).group(0)
+        self.assertIn("st.sel = {}", fn,
                       "changing section must drop the previous selection")
-        self.assertIn("next !== roster.section", fn)
+        self.assertIn("st.section = sec", fn)
+
+    def test_expected_is_sent_from_the_current_section(self):
+        """`expected` is the compare-and-set pre-image: the server only
+        moves members still believed to be in the bucket the operator
+        was looking at."""
+        self.assertEqual(self.rosterjs.count("expected: st.section || null"), 2,
+                         "both move() and unassign() must send the pre-image")
 
 
 
@@ -458,47 +500,60 @@ class RosterPagerParityTests(unittest.TestCase):
     def setUpClass(cls):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         cls.js = open(os.path.join(root, "frontend", "js", "mezmur.js"), encoding="utf-8").read()
+        cls.rosterjs = open(os.path.join(root, "admin", "js", "section_roster.js"), encoding="utf-8").read()
         cls.page = open(os.path.join(root, "frontend", "pages", "mezmur_dept.php"), encoding="utf-8").read()
         cls.css = open(os.path.join(root, "themes", "components.css"), encoding="utf-8").read()
 
     def test_load_more_appends_rather_than_replaces(self):
-        load = re.search(r"function rosterLoad\(append\)\s*\{.*?\n    \}", self.js, re.S).group(0)
+        load = re.search(r"Roster\.prototype\.load = function \(append\) \{.*?\n    \};",
+                         self.rosterjs, re.S).group(0)
         self.assertIn("append", load)
-        self.assertIn("if (append) roster.busy = true", load)
+        self.assertIn("if (append) st.busy = true", load,
+                      "a double-click must not fire two overlapping loads")
 
     def test_rows_are_concatenated_on_append(self):
-        self.assertIn("roster.items.concat(fresh)", self.js,
+        self.assertIn("st.items.concat(fresh)", self.rosterjs,
                       "Load more must append to the rows already shown")
 
     def test_pager_offers_per_page_and_range(self):
-        pager = re.search(r"function renderRosterPager\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-        for token in ("Per page", "Load more", "Showing"):
+        pager = re.search(r"Roster\.prototype\.renderPager = function \(\) \{.*?\n    \};",
+                          self.rosterjs, re.S).group(0)
+        for token in ("Load more", "Showing", "Page "):
             self.assertIn(token, pager)
-        self.assertIn("ROSTER_SIZES", pager)
+        self.assertIn("SIZES", pager)
 
     def test_per_page_is_remembered(self):
-        self.assertIn("localStorage.setItem(ROSTER_PP_KEY", self.js)
-        self.assertIn("fkss_pp_mezmur_roster", self.js)
+        self.assertIn("localStorage.setItem(perPageKey(opts)", self.rosterjs)
+        self.assertIn("'fkss_pp_' + opts.dept + '_roster'", self.rosterjs)
 
     def test_per_page_choice_is_validated(self):
-        fn = re.search(r"function rosterPerPage\(v\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-        self.assertIn("ROSTER_SIZES.indexOf(n) < 0", fn)
+        fn = re.search(r"Roster\.prototype\.setPerPage = function \(v\) \{.*?\n    \};",
+                       self.rosterjs, re.S).group(0)
+        self.assertIn("SIZES.indexOf(n) < 0", fn)
 
     def test_load_more_is_bounded(self):
-        fn = re.search(r"function rosterMore\(\)\s*\{.*?\n    \}", self.js, re.S).group(0)
-        self.assertIn("roster.page >= roster.pages", fn, "no Load more past the last page")
-        self.assertIn("roster.busy", fn, "no double-load of the same page")
+        fn = re.search(r"Roster\.prototype\.loadMore = function \(\) \{.*?\n    \};",
+                       self.rosterjs, re.S).group(0)
+        self.assertIn("st.page >= st.pages", fn, "no Load more past the last page")
 
     def test_load_more_is_exposed_and_wired(self):
-        self.assertIn("rosterMore: rosterMore", self.js)
-        self.assertIn("Mezmur.rosterMore()", self.js)
+        self.assertIn("Roster.prototype.loadMore", self.rosterjs)
+        self.assertIn("self.loadMore();", self.rosterjs, "the button must be wired")
 
     def test_css_covers_the_pager_controls(self):
-        for cls in (".mz-pager-pp", ".mz-pager-more", ".mz-pager-pos"):
-            self.assertIn(cls, self.css)
+        """The component injects its own CSS — HR and Info do not load
+        themes/components.css, so relying on it would break them."""
+        for cls in (".fkss-pager", ".fkss-more", ".fkss-done", ".fkss-pos", ".fkss-rspp"):
+            self.assertIn(cls, self.rosterjs)
 
     def test_pager_uses_the_same_sizes_as_the_member_lists(self):
-        self.assertRegex(self.js, r"ROSTER_SIZES\s*=\s*\[50,\s*100,\s*200\]")
+        self.assertRegex(self.rosterjs, r"SIZES\s*=\s*\[50,\s*100,\s*200\]")
+
+    def test_the_component_is_self_contained(self):
+        """No dependency on a stylesheet two of the three dashboards lack."""
+        self.assertIn("injectCss", self.rosterjs)
+        self.assertNotRegex(self.rosterjs, r"class=\"[^\"]*\b(?:mz|school)-[a-z]",
+                            "the shared component must not use mz-*/school-* classes")
 
 
 class DepartmentListPagingTests(unittest.TestCase):
@@ -536,6 +591,151 @@ class DepartmentListPagingTests(unittest.TestCase):
     def test_all_members_uses_the_shared_pager(self):
         self.assertIn("new PaginatedList({", self.allm)
         self.assertIn("loadMoreHost", self.allm)
+
+class SharedSectionRosterTests(unittest.TestCase):
+    """One roster, three dashboards.
+
+    The section roster was a Mezmur-private feature, but the sections it
+    manages are MemberCategory's GLOBAL age buckets. HR and Information
+    manage the same members, so the feature is ONE component over ONE
+    endpoint. This class pins that: every dashboard is wired to the shared
+    implementation, each department is permissioned for its own role, and
+    the write path still runs through the single audited service.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        root = ROOT
+        cls.svc  = (root / "admin/api_section_roster.php").read_text(encoding="utf-8")
+        cls.lib  = (root / "admin/backend/services/SectionRosterService.php").read_text(encoding="utf-8")
+        cls.js   = (root / "admin/js/section_roster.js").read_text(encoding="utf-8")
+        cls.loader = (root / "frontend/js/section_roster_loader.js").read_text(encoding="utf-8")
+        cls.hr   = (root / "admin/dashboards/hr-dept.php").read_text(encoding="utf-8")
+        cls.info = (root / "admin/dashboards/info-dept.php").read_text(encoding="utf-8")
+        cls.page = (root / "frontend/pages/mezmur_dept.php").read_text(encoding="utf-8")
+        cls.mjs  = (root / "frontend/js/mezmur.js").read_text(encoding="utf-8")
+        cls.ac   = (root / "admin/access_control.php").read_text(encoding="utf-8")
+
+    # ── all three dashboards use the same component ───────────────
+    def test_every_dashboard_mounts_the_shared_component(self):
+        for name, src in (("hr", self.hr), ("info", self.info)):
+            self.assertIn("section_roster.js", src, f"{name} does not load the component")
+            self.assertIn("FKSSSectionRoster.mount", src, f"{name} never mounts it")
+            self.assertIn("'#fkssSectionRosterHost'", src, f"{name} has no mount point")
+        # Mezmur reaches it through the page's own script loader.
+        self.assertIn("section_roster_loader", self.page)
+        self.assertIn("FKSSRosterReady", self.mjs)
+
+    def test_each_dashboard_declares_its_own_department(self):
+        self.assertIn("dept: 'hr'", self.hr)
+        self.assertIn("dept: 'info'", self.info)
+        self.assertIn("dept: 'mezmur'", self.mjs)
+
+    def test_dashboards_have_a_nav_entry_and_a_section(self):
+        for name, src in (("hr", self.hr), ("info", self.info)):
+            self.assertIn('data-section="sections"', src, f"{name} has no nav entry")
+            self.assertIn('id="section-sections"', src, f"{name} has no content section")
+            self.assertIn("name === 'sections'", src, f"{name} never reacts to the nav click")
+
+    def test_no_department_keeps_a_private_copy_of_the_engine(self):
+        """The whole point is ONE implementation. A leftover second copy is
+        exactly the drift this refactor removed."""
+        self.assertNotIn("function rosterLoad", self.mjs)
+        self.assertNotIn("function renderRosterPager", self.mjs)
+        self.assertNotIn("loadRosterBoard", self.mjs)
+
+    # ── the sections are global, not per-department ───────────────
+    def test_sections_come_from_the_global_age_buckets(self):
+        self.assertIn("MezmurSectionService::sections()", self.lib,
+                      "section names must come from the one global definition")
+        self.assertIn("MemberCategory::sqlSectionExpr", self.lib)
+        cat = (ROOT / "admin/backend/services/MemberCategory.php").read_text(encoding="utf-8")
+        for sec in ("ህጻናት", "ማዕከላዊያን", "ወጣቶች"):
+            self.assertIn(sec, cat, f"the global section {sec} is missing")
+
+    def test_a_move_made_anywhere_is_the_same_move(self):
+        """Writes delegate to the ONE audited service — never a copy."""
+        self.assertIn("MezmurSectionService::assignSection", self.lib)
+        self.assertIn("MezmurSectionService::unassignSection", self.lib)
+        self.assertNotIn("UPDATE members", self.lib,
+                         "the shared roster must not write member columns itself")
+        svc = (ROOT / "admin/backend/services/MezmurSectionService.php").read_text(encoding="utf-8")
+        self.assertIn("MemberSectionChangeService::apply", svc,
+                      "identity + history must still go through the one orchestrator")
+
+    # ── permissions ───────────────────────────────────────────────
+    def test_the_role_that_may_move_is_defined_in_one_place(self):
+        self.assertIn("public static function canMove", self.lib)
+        self.assertIn("'mezmur' => ['mezmur_dept']", self.lib)
+        self.assertIn("'hr'     => ['hr_dept']", self.lib)
+        self.assertIn("'info'   => ['info_dept']", self.lib)
+
+    def test_hr_and_info_roles_can_manage_their_own_department(self):
+        """They asked for the same capability; a Mezmur-owned check would
+        silently refuse them."""
+        self.assertIn("SectionRosterService::canMove($dept, $rosterRole)", self.svc)
+        self.assertNotIn("['super_admin', 'school_admin', 'mezmur_dept']", self.svc,
+                         "the endpoint must not hard-code the Mezmur role list")
+
+    def test_writes_are_refused_for_roles_that_may_not_move(self):
+        self.assertIn("if (!$mayMove)", self.svc)
+        idx = self.svc.index("case 'section_assign':")
+        window = self.svc[idx:idx + 400]
+        self.assertIn("$mayMove", window, "the write case must check permission first")
+
+    def test_the_endpoint_is_registered_for_all_three_departments(self):
+        self.assertIn("'api_section_roster.php'", self.ac)
+        line = [l for l in self.ac.splitlines() if "'api_section_roster.php'" in l][0]
+        for role in ("'mezmur_dept'", "'hr_dept'", "'info_dept'"):
+            self.assertIn(role, line, f"{role} must be allowed onto the endpoint")
+
+    def test_the_department_must_be_explicit(self):
+        self.assertIn("SectionRosterService::DEPARTMENTS", self.svc)
+        self.assertIn("UNKNOWN_DEPARTMENT", self.svc)
+
+    # ── feature gate must not lock HR/Info out forever ────────────
+    def test_feature_gate_only_applies_to_real_features(self):
+        """FeatureGate::isEnabled() fails CLOSED for unknown names. Gating on
+        the raw department would have disabled the roster for 'hr' and
+        'info' permanently, since neither is a feature flag."""
+        self.assertIn("FeatureGate::names()", self.svc,
+                      "the gate must check the feature actually exists")
+        self.assertIn("in_array($dept, FeatureGate::names(), true)", self.svc)
+
+    # ── the shared endpoint keeps every invariant ─────────────────
+    def test_csrf_and_post_guard_are_preserved(self):
+        self.assertIn("requireCsrfForPost()", self.svc)
+        self.assertIn("'section_assign', 'section_unassign'", self.svc)
+        self.assertIn("POST_REQUIRED", self.svc)
+
+    def test_all_four_id_shapes_are_still_parsed(self):
+        self.assertIn("json_decode", self.svc)
+        self.assertIn("preg_split", self.svc)
+        self.assertIn("array_unique", self.svc)
+
+    def test_search_is_still_the_shared_engine_only(self):
+        self.assertIn("MemberSearchService::searchRanked", self.lib)
+        self.assertIn("SEARCH_ENGINE_UNAVAILABLE", self.lib)
+        self.assertNotIn("$engine = 'like'", self.lib)
+
+    def test_moves_are_still_audited(self):
+        self.assertIn("SecurityAuditService::record", self.svc)
+        svc = (ROOT / "admin/backend/services/MezmurSectionService.php").read_text(encoding="utf-8")
+        self.assertIn("mezmur_attendance_audit", svc)
+
+    def test_paged_read_is_clamped_and_paginated(self):
+        self.assertIn("MAX_PER_PAGE", self.lib)
+        self.assertIn("min(self::MAX_PER_PAGE", self.lib)
+        self.assertIn("LIMIT ? OFFSET ?", self.lib)
+
+    def test_select_all_is_still_whole_bucket(self):
+        """`section_ids` must not page: a batch move of hundreds cannot
+        silently act on the 50 rows that happen to be on screen."""
+        self.assertIn("case 'section_ids'", self.svc)
+        idx = self.lib.index("public static function bucketIds")
+        body = self.lib[idx:idx + 1200]
+        self.assertIn("SELECT id FROM members", body)
+        self.assertNotIn("LIMIT ?", body, "the id fetch must not be paged")
 
 
 if __name__ == "__main__":

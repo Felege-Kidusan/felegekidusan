@@ -1860,6 +1860,7 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
 <script src="/admin/js/paginated-list.js?v=20261022p"></script>
 <script>window.WBWS_SECTIONS=<?= json_encode(array_map(static function($sec){return $sec['am'].' ('.$sec['letter'].')';}, \App\Services\MemberCategory::sections()), JSON_UNESCAPED_UNICODE) ?>;</script>
         <script src="/admin/js/all-members.js?v=20261022p" defer></script>
+<script src="/admin/js/section_roster.js?v=<?= SSMS_ASSET_VER ?>" defer></script>
 <script src="/admin/js/manage-members.js" defer></script>
 <script src="/frontend/js/member-picker.js?v=20261022p" defer></script>
 <script src="/admin/js/archive-members.js" defer></script>
@@ -1909,6 +1910,20 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
             </section>
 
 
+
+
+            <!-- ════════════════════════════════════════════════════════
+                 SECTIONS — the shared section roster.
+                 The sections are the Sunday school's GLOBAL age buckets
+                 (ህጻናት / ማዕከላዊያን / ወጣቶች), not a per-department grouping: a
+                 member moved here is in that section everywhere, and the
+                 Mezmur and Information dashboards see the same change.
+                 Renderer: admin/js/section_roster.js (FKSSSectionRoster),
+                 endpoint: admin/api_section_roster.php.
+            ════════════════════════════════════════════════════════ -->
+            <section id="section-sections" class="content-section">
+                <div id="fkssSectionRosterHost"></div>
+            </section>
 
             <!-- GROUPS -->
             <section id="section-groups" class="content-section">
@@ -2490,6 +2505,11 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
                     <i class="fa-solid fa-layer-group text-base mb-0.5"></i>
                     <span class="text-[10px] whitespace-nowrap">Groups</span>
                 </button>
+                <button data-section="sections"
+                        class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
+                    <i class="fa-solid fa-users-gear text-base mb-0.5"></i>
+                    <span class="text-[10px] whitespace-nowrap">Sections</span>
+                </button>
                 <button data-section="attendance"
                         class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
                     <i class="fa-solid fa-clipboard-check text-base mb-0.5"></i>
@@ -2607,6 +2627,14 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
             if (window.AttendanceHub && typeof window.AttendanceHub.init === 'function') {
                 window.AttendanceHub.init();
             }
+        }
+        if (name === 'sections' && window.FKSSSectionRoster) {
+            // Shared section roster — mounted lazily on first open.
+            window.FKSSSectionRoster.mount({
+                host: '#fkssSectionRosterHost',
+                dept: 'info',
+                autoLoad: true
+            });
         }
         if (name === 'profile' && typeof window.loadTabProfile === 'function') {
             window.loadTabProfile();
