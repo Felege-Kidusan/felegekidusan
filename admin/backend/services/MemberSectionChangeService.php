@@ -20,11 +20,16 @@ require_once __DIR__ . '/MemberSectionPeriodService.php';
  *   2. HISTORY    close the open member_section_periods row, open a new
  *                 one — so past attendance stays with the old section and
  *                 future attendance accrues to the new one
- *   3. IDENTITY   a student's code letter must follow the section
- *                 (A ⇄ B ⇄ C). Staff/prefix codes are left alone: their
- *                 letter encodes position, not section.
- *   4. ARTEFACTS  the QR payload embeds the code, so the tile must be
- *                 regenerated or a printed card scans to a dead code.
+ *   3. IDENTITY   NOTHING. The member code is permanent identity and a
+ *                 section move never rewrites it. A printed ID card is
+ *                 valid for years, and its QR payload is
+ *                 `/member.php?code=<member_code>` — rewriting the code (or
+ *                 regenerating the QR) would make every already-printed
+ *                 card scan to "not found". The section LETTER (A/B/C) is a
+ *                 live, derived display value: it is computed from the
+ *                 current section wherever it is shown and stored nowhere.
+ *   4. ARTEFACTS  NONE. Because the code never changes, the QR stays valid
+ *                 and the card keeps working for its whole life.
  *
  * Must be called inside the caller's transaction.
  * ════════════════════════════════════════════════════════════════
@@ -129,18 +134,17 @@ final class MemberSectionChangeService
             $when, $actorId > 0 ? $actorId : null, $source, $reason
         );
 
-        // ── 3. identity ───────────────────────────────────────
-        if (!$unassign) {
-            $identity = self::rederiveCodeIfStudent($conn, $memberId, $row, $newGroup, $actorId);
-            $result['code_after'] = $identity['code'];
-            $result['code_changed'] = $identity['changed'];
-            if ($identity['changed'] && $identity['code'] !== null) {
-                // ── 4. artefacts ──────────────────────────────────
-                $result['qr_regenerated'] = self::regenerateQrQuietly($conn, $memberId);
-            }
-        } else {
-            $result['code_after'] = $result['code_before'];
-        }
+        // ── 3. identity — deliberately unchanged ──────────────
+        // The member code is permanent. It is printed on an ID card next to
+        // a QR encoding it; a card lasts years, so re-lettering the code on
+        // a move would invalidate every card already in a member's pocket.
+        // `code_before === code_after` always; code_changed stays false so
+        // callers (and the audit note) record a section change only.
+        $result['code_after'] = $result['code_before'];
+
+        // ── 4. artefacts — nothing to regenerate ──────────────
+        // The QR payload embeds member_code, which did not change. Leaving
+        // the tile untouched is what keeps printed cards scannable.
 
         $result['ok'] = true;
         $result['message'] = $unassign
@@ -150,117 +154,29 @@ final class MemberSectionChangeService
     }
 
     /**
-     * Re-derive a STUDENT's code letter from their new age group.
+     * Preview what a batch move does to member codes.
      *
-     * Staff members are skipped: their prefix encodes held positions, not
-     * the section, and PositionSyncService owns that recompute. A student
-     * detected as holding a staff position is treated as staff, so the two
-     * writers can never fight each other.
-     *
-     * The old code is preserved in `legacy_member_code` and in
-     * `member_code_migrations` — the same contract PositionSyncService and
-     * IdentityMigrationService already use, so every existing reader of the
-     * code history keeps working.
-     *
-     * @return array{code:?string,changed:bool}
-     */
-    private static function rederiveCodeIfStudent(
-        \mysqli $conn,
-        int $memberId,
-        array $row,
-        ?string $newGroup,
-        int $actorId
-    ): array {
-        $current = $row['member_code'] !== null ? (string)$row['member_code'] : '';
-        $noop = ['code' => $current !== '' ? $current : null, 'changed' => false];
-
-        $letter = MemberCategory::letterFor($newGroup);
-        if ($letter === null) {
-            return $noop;
-        }
-
-        // Does this person hold a staff position? Then the code is theirs
-        // to own, not ours. resolveStaffSegments() returns null for
-        // members with no positions, which is the common student case.
-        try {
-            $segments = IdentityCodeService::resolveStaffSegments($conn, $memberId);
-        } catch (\Throwable $error) {
-            $segments = null;
-        }
-        if ($segments !== null && $segments !== []) {
-            return $noop;
-        }
-
-        // Already the right letter? Nothing to do — this is the hot path
-        // during a 300-member batch, and re-allocating would burn a new
-        // random tail for no reason.
-        $parsed = IdentityCodeService::parse($current);
-        if (is_array($parsed) && ($parsed['kind'] ?? '') === 'student'
-            && strtoupper((string)($parsed['letter'] ?? '')) === $letter) {
-            return $noop;
-        }
-
-        try {
-            $newCode = IdentityCodeService::allocateStudent($conn, $letter);
-        } catch (\Throwable $error) {
-            error_log('section code re-derive failed for member #' . $memberId . ': ' . $error->getMessage());
-            return $noop;
-        }
-
-        $upd = $conn->prepare('UPDATE members SET legacy_member_code = ?, member_code = ? WHERE id = ?');
-        if (!$upd) {
-            return $noop;
-        }
-        $legacy = $current !== '' ? $current : null;
-        $upd->bind_param('ssi', $legacy, $newCode, $memberId);
-        $executed = $upd->execute();
-        $upd->close();
-        if (!$executed) {
-            return $noop;
-        }
-
-        if ($current !== '') {
-            $log = $conn->prepare(
-                'INSERT INTO member_code_migrations (member_id, old_code, new_code, reason)
-                 VALUES (?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE old_code = VALUES(old_code),
-                                         new_code = VALUES(new_code),
-                                         reason   = VALUES(reason)'
-            );
-            if ($log) {
-                $reason = 'section_change';
-                $log->bind_param('isss', $memberId, $current, $newCode, $reason);
-                $log->execute();
-                $log->close();
-            }
-        }
-
-        return ['code' => $newCode, 'changed' => true];
-    }
-
-    private static function regenerateQrQuietly(\mysqli $conn, int $memberId): bool
-    {
-        try {
-            if (method_exists(IdentityCodeService::class, 'regenerateQr')) {
-                return (bool)IdentityCodeService::regenerateQr($conn, $memberId);
-            }
-        } catch (\Throwable $error) {
-            error_log('QR regeneration after section change failed for #' . $memberId . ': ' . $error->getMessage());
-        }
-        return false;
-    }
-
-    /**
-     * Preview what a batch move would do to codes, without writing.
-     * Used by the roster UI to show "18 members will be re-coded" before
-     * the operator commits.
+     * There is nothing to change: a section move never rewrites a code, so
+     * this cannot re-code anyone. It is kept (and still returns counts) so
+     * the roster UI can state that positively before a large batch, rather
+     * than leaving the operator to wonder whether codes are about to churn.
      *
      * @param list<int> $memberIds
-     * @return array{would_recoded:int,already_correct:int,staff_skipped:int,unassigned_skipped:int}
+     * @return array{
+     *   would_recoded:int, already_correct:int, staff_skipped:int,
+     *   unassigned_skipped:int, codes_unchanged:int, qr_unchanged:bool
+     * }
      */
     public static function previewCodeImpact(\mysqli $conn, array $memberIds, string $toSection): array
     {
-        $out = ['would_recoded' => 0, 'already_correct' => 0, 'staff_skipped' => 0, 'unassigned_skipped' => 0];
+        $out = [
+            'would_recoded' => 0,
+            'already_correct' => 0,
+            'staff_skipped' => 0,
+            'unassigned_skipped' => 0,
+            'codes_unchanged' => 0,
+            'qr_unchanged' => true,
+        ];
         $ids = [];
         foreach ($memberIds as $id) {
             $id = (int)$id;
@@ -271,17 +187,10 @@ final class MemberSectionChangeService
         if ($ids === [] || $toSection === '' || $toSection === '—') {
             return $out;
         }
-        $group = MemberCategory::ageGroupForSectionAm(
-            MemberCategory::normalizeSectionAm($toSection) ?? ''
-        );
-        $letter = MemberCategory::letterFor($group);
-        if ($letter === null) {
-            return $out;
-        }
         $ids = array_values($ids);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         $stmt = $conn->prepare(
-            "SELECT id, member_code FROM members WHERE id IN ($ph) AND status = 'active'"
+            "SELECT COUNT(*) AS c FROM members WHERE id IN ($ph) AND status = 'active'"
         );
         if (!$stmt) {
             return $out;
@@ -289,25 +198,11 @@ final class MemberSectionChangeService
         $types = str_repeat('i', count($ids));
         $stmt->bind_param($types, ...$ids);
         $stmt->execute();
-        $res = $stmt->get_result();
-        while ($r = $res->fetch_assoc()) {
-            $code = (string)($r['member_code'] ?? '');
-            $parsed = IdentityCodeService::parse($code);
-            if (!is_array($parsed)) {
-                $out['unassigned_skipped']++;
-                continue;
-            }
-            if (($parsed['kind'] ?? '') !== 'student') {
-                $out['staff_skipped']++;
-                continue;
-            }
-            if (strtoupper((string)($parsed['letter'] ?? '')) === $letter) {
-                $out['already_correct']++;
-            } else {
-                $out['would_recoded']++;
-            }
-        }
+        $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
+        // Every affected member keeps its code, so every card and QR keeps
+        // working. That is the whole point of not re-coding on a move.
+        $out['codes_unchanged'] = (int)($row['c'] ?? 0);
         return $out;
     }
 }

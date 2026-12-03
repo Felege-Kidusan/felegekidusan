@@ -3656,6 +3656,7 @@
     //   3. Never lose work silently: the action bar states how many
     //      will move, and the result toast reports moved vs skipped.
     var roster = {
+        allInSection: false, // 'Select all N' spans every page, not just this one
         section: '',        // '' = unassigned bucket
         q: '',
         page: 1,
@@ -3789,7 +3790,11 @@
             + '<th style="width:34px"></th><th>Member</th><th>Section</th><th>Phone</th>'
             + '</tr></thead><tbody>' + rows + '</tbody></table>';
         var all = $('mzRosterAll');
-        if (all) all.checked = roster.items.length > 0 && roster.items.every(function (m) { return roster.sel[m.id]; });
+        if (all) {
+            all.checked = roster.allInSection
+                || (roster.items.length > 0 && roster.items.every(function (m) { return roster.sel[m.id]; }));
+        }
+        renderRosterSelectAll();
     }
 
     function renderRosterPager() {
@@ -3819,8 +3824,11 @@
         if (bar) bar.hidden = n === 0;
         var c = $('mzRosterSelCount');
         if (c) c.textContent = String(n);
+        // The toolbar checkbox is a PAGE control, so its counter is the
+        // number of rows on this page — not the cross-page selection size.
         var tot = $('mzRosterCount');
-        if (tot) tot.textContent = String(n);
+        if (tot) tot.textContent = String((roster.items || []).length);
+        renderRosterSelectAll();
     }
 
     function rosterToggle(id, ev) {
@@ -3841,7 +3849,12 @@
         rosterSyncBar();
     }
 
+    // The checkbox toggles the rows on THIS page only. Selecting the whole
+    // bucket is a separate, explicit action — see rosterSelectAllInSection —
+    // because a section can hold hundreds of members across many pages and
+    // silently selecting all of them would be a dangerous surprise.
     function rosterToggleAll(on) {
+        roster.allInSection = false;
         roster.items.forEach(function (m) {
             if (on) { roster.sel[m.id] = true; } else { delete roster.sel[m.id]; }
         });
@@ -3849,8 +3862,52 @@
         rosterSyncBar();
     }
 
+    // "Select all N in this section" — every member in the current bucket,
+    // across every page and the active search, not just what is on screen.
+    // Ids are fetched from the server so the selection is real, not assumed.
+    function rosterSelectAllInSection() {
+        if (roster.allInSection) { rosterClearSel(); return; }
+        var total = Number(roster.total) || 0;
+        if (!total) { window.toast('There is nobody in this section to select.', 'e'); return; }
+        var q = 'action=section_ids' +
+            '&section=' + encodeURIComponent(roster.section || '') +
+            '&q=' + encodeURIComponent(roster.q || '');
+        roster.busy = true;
+        apiGet(q).then(function (d) {
+            roster.busy = false;
+            if (!d || d.status !== 'success') {
+                window.toast((d && d.message) || 'Could not select the whole section.', 'e');
+                return;
+            }
+            var ids = d.ids || [];
+            if (!ids.length) { window.toast('There is nobody in this section to select.', 'e'); return; }
+            roster.sel = {};
+            ids.forEach(function (id) { roster.sel[parseInt(id, 10)] = true; });
+            roster.allInSection = true;
+            renderRosterList();
+            rosterSyncBar();
+            window.toast('All ' + ids.length + ' member(s) in this section selected.', 's');
+        }).catch(function (e) {
+            roster.busy = false;
+            window.toast((e && e.message) || 'Could not select the whole section.', 'e');
+        });
+    }
+
+    /** Keep the "select all N" control in sync with the bucket size. */
+    function renderRosterSelectAll() {
+        var b = $('mzRosterSelectAll');
+        if (!b) return;
+        var n = Number(roster.total) || 0;
+        b.hidden = n === 0;
+        b.textContent = roster.allInSection
+            ? 'Clear selection (' + rosterSelCount() + ')'
+            : 'Select all ' + n + ' in this section';
+        b.classList.toggle('is-on', !!roster.allInSection);
+    }
+
     function rosterClearSel() {
         roster.sel = {};
+        roster.allInSection = false;
         renderRosterList();
         rosterSyncBar();
     }
@@ -3858,6 +3915,7 @@
     function rosterPickSection(sec) {
         roster.section = rosterIsUnassigned(sec) ? '' : String(sec);
         roster.page = 1;
+        roster.allInSection = false;
         rosterLoad();
     }
 
@@ -3868,6 +3926,7 @@
         if (clear) clear.style.display = roster.q ? '' : 'none';
         if (roster.timer) clearTimeout(roster.timer);
         // 260 ms feels instant but collapses a fast typist into one request.
+        roster.allInSection = false;
         roster.timer = setTimeout(function () { roster.page = 1; rosterLoad(); }, 260);
     }
 
@@ -3875,6 +3934,7 @@
         var el = $('mzRosterQ');
         if (el) el.value = '';
         roster.q = '';
+        roster.allInSection = false;
         var clear = $('mzRosterClear');
         if (clear) clear.style.display = 'none';
         roster.page = 1;
@@ -3933,54 +3993,29 @@
         });
     }
 
+    // A section move changes ONE thing: the section. The member code is
+    // permanent identity, printed next to a QR that encodes it, so it is
+    // never rewritten — that is what keeps an already-printed ID card
+    // working for its whole life. The section LETTER (A/B/C) is a live,
+    // derived display value, so it updates the moment the section does.
+    // Nothing here needs a danger confirmation; there is no destructive or
+    // irreversible side effect.
     function rosterMove() {
         var sel = $('mzRosterTarget');
         var to = sel ? sel.value : '';
         if (!to) { window.toast('Choose a section to move them to.', 'e'); return; }
         if (to === roster.section) { window.toast('They are already in that section.', 'e'); return; }
-        // A move changes the student's code letter, which invalidates a
-        // printed card and its QR payload. Show the count first — this is
-        // the one step in the flow that has a physical consequence.
-        rosterCodeImpact(to, function (impact) {
-            if (!impact || !impact.would_recoded) {
-                rosterPost('section_assign', { section: to });
-                return;
-            }
-            var body = impact.would_recoded + ' of the selected members will get a NEW member code '
-                + '(the letter follows the section), and their QR tiles will be regenerated. '
-                + (impact.already_correct ? impact.already_correct + ' already carry the right letter. ' : '')
-                + (impact.staff_skipped ? impact.staff_skipped + ' staff member(s) keep their code. ' : '')
-                + 'Printed cards carrying the old code will stop working.';
-            sysConfirm(body, function () {
-                rosterPost('section_assign', { section: to });
-            }, {
-                tier: 'medium',
-                title: 'Re-issue member codes?',
-                summary: 'These members move to ' + to + ', and their code letter follows the section.',
-                // A 'medium' dialog renders step 2 from this list and keeps its
-                // button DISABLED while it is absent. Passing prose alone left
-                // the user stuck on "Checking what will be affected…" forever.
-                consequences: [
-                    impact.would_recoded + ' member(s) get a NEW code — the letter follows the section.',
-                    'Their QR tiles are regenerated from the new code.',
-                    'Any printed card carrying the old code stops working.',
-                    (impact.already_correct || 0) + ' already carry the right letter, so they are unchanged.',
-                    (impact.staff_skipped || 0) + ' staff member(s) keep their code — a staff prefix encodes position, not section.'
-                ],
-                confirmLabel: 'Move and re-code'
-            });
-        });
+        rosterPost('section_assign', { section: to });
     }
 
-    // Ask the server how many codes would change for this selection.
-    function rosterCodeImpact(to, cb) {
-        var ids = rosterSelectedIds();
-        if (!ids.length) { cb(null); return; }
-        apiGet('action=code_impact&section=' + encodeURIComponent(to)
-                + '&member_ids=' + encodeURIComponent(JSON.stringify(ids)))
-            .then(function (d) {
-                cb((d && d.status === 'success') ? d.impact : null);
-            }).catch(function () { cb(null); });
+    /** Live section letter for a section name ('A' | 'B' | 'C' | ''). */
+    function sectionLetter(sec) {
+        if (rosterIsUnassigned(sec)) return '';
+        var s = String(sec || '');
+        if (s.indexOf('ህጻናት') !== -1 || s.indexOf('ህፃናት') !== -1) return 'A';
+        if (s.indexOf('ማዕከላዊ') !== -1 || s.indexOf('ማእከላዊ') !== -1) return 'B';
+        if (s.indexOf('ወጣት') !== -1) return 'C';
+        return '';
     }
 
     function rosterUnassign() {
@@ -4059,7 +4094,8 @@
         rosterToggleAll: rosterToggleAll, rosterClearSel: rosterClearSel,
         rosterSearchInput: rosterSearchInput, rosterClearSearch: rosterClearSearch,
         rosterPage: rosterPage, rosterPerPage: rosterPerPage,
-        rosterMove: rosterMove, rosterUnassign: rosterUnassign, rosterCodeImpact: rosterCodeImpact,
+        rosterMove: rosterMove, rosterUnassign: rosterUnassign,
+        rosterSelectAllInSection: rosterSelectAllInSection,
         rosterMemberHistory: rosterMemberHistory,
         // overview
         loadOverview: loadOverview,
