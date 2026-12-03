@@ -41,6 +41,20 @@
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/config.php';
 
+// ── Service loading ───────────────────────────────────────────
+// This codebase has NO autoloader: a `use` statement only creates an
+// alias, it does not load the class. api_mezmur.php works because it
+// requires every service it touches. Omitting these here meant the first
+// call to SectionRosterService::DEPARTMENTS threw "Class not found",
+// which the exception handler correctly reported as an unexpected
+// server fault — the roster never had a chance to run.
+require_once __DIR__ . '/backend/services/SectionRosterService.php';
+require_once __DIR__ . '/backend/services/MemberCategory.php';
+require_once __DIR__ . '/backend/services/MezmurSectionService.php';
+require_once __DIR__ . '/backend/services/MemberSearchService.php';
+require_once __DIR__ . '/backend/services/DepartmentStatusService.php';
+require_once __DIR__ . '/backend/services/SecurityAuditService.php';
+
 use App\Services\FeatureGate;
 use App\Services\SectionRosterService;
 use App\Services\MemberCategory;
