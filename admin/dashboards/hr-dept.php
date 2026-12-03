@@ -60,7 +60,6 @@ function db_fetch_all_assoc(mysqli $conn, string $sql, array $params = []): arra
 // ------------------------------------------------------------
 // Live data: members, stats, recent
 // ------------------------------------------------------------
-$membersList = [];
 $recentMembers = [];
 $genderCounts = ['male' => 0, 'female' => 0];
 $sectionCounts = [
@@ -84,44 +83,10 @@ $memberTypeHonor   = 0;
 $atRiskStudents = 0; // placeholder: define logic later
 
 if (isset($conn)) {
-    // Pull latest 400 members for table (paginate if needed)
-    $membersList = db_fetch_all_assoc(
-        $conn,
-        "SELECT 
-            id,
-            member_code,
-            registration_type,
-            member_type,
-            membership_tier,
-            archive_type,
-            status,
-            age_group,
-            current_section,
-            student_name,
-            father_name,
-            grandfather_name,
-            baptismal_name,
-            gender,
-            phone_number,
-            alt_phone_number,
-            guardian_name,
-            guardian_phone1,
-            guardian_phone2,
-            city,
-            sub_city,
-            woreda,
-            mender,
-            block_number,
-            house_number,
-            work_profession,
-            education_level,
-            registered_at,
-            created_at
-         FROM members
-         WHERE status != 'archived'
-         ORDER BY id DESC
-         LIMIT 50"
-    );
+    // The members table is fetched on demand by all-members.js through
+    // /admin/api_list_members.php (PaginatedList: page size, Load more,
+    // Previous/Next). Never embed a roster in the dashboard response — a
+    // LIMIT here is what made the page look like a truncated list.
 
     // Recent 10
     $recentMembers = db_fetch_all_assoc(
@@ -2988,6 +2953,12 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
         document.querySelectorAll('.content-section').forEach(sec => sec.classList.remove('active'));
         const target = document.getElementById('section-' + name);
         if (target) target.classList.add('active');
+        // The members table is client-rendered by all-members.js
+        // (PaginatedList). Nothing loaded it on navigation, so the table sat
+        // empty and the page implied a static "latest N" list instead.
+        if (name === 'members' && typeof window.loadAllMembers === 'function') {
+            window.loadAllMembers();
+        }
         if (name === 'manage' && typeof window.loadManageMembers === 'function') {
             window.loadManageMembers();
         }

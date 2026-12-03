@@ -3655,6 +3655,10 @@
     //      and filtering, so "filter → select all → move" works.
     //   3. Never lose work silently: the action bar states how many
     //      will move, and the result toast reports moved vs skipped.
+    // Matches the member lists' own sizes so the whole app behaves alike.
+    var ROSTER_SIZES = [50, 100, 200];
+    var ROSTER_PP_KEY = 'fkss_pp_mezmur_roster';
+
     var roster = {
         allInSection: false, // 'Select all N' spans every page, not just this one
         section: '',        // '' = unassigned bucket
@@ -3667,22 +3671,35 @@
         sel: {},            // id -> true, survives paging
         summary: null,
         busy: false,
-        timer: null
+        timer: null,
+        perPage: (function () {
+            try {
+                var v = parseInt(window.localStorage.getItem('fkss_pp_mezmur_roster'), 10);
+                if (v === 50 || v === 100 || v === 200) return v;
+            } catch (e) { /* private mode */ }
+            return 50;
+        })()
     };
 
     function rosterIsUnassigned(sec) {
         return !sec || sec === '—' || sec === '\u2014';
     }
 
-    function rosterLoad() {
+    // append=true keeps the rows already on screen and adds the next page
+    // under them ("Load more"). Only the first page clears the list, so the
+    // operator never loses their place in a 464-member section.
+    function rosterLoad(append) {
         var q = 'action=section_roster' +
             '&section=' + encodeURIComponent(roster.section || '') +
             '&q=' + encodeURIComponent(roster.q || '') +
             '&page=' + roster.page +
             '&per_page=' + roster.perPage;
         var list = $('mzRosterList');
-        if (list) list.innerHTML = skeletonRows(6);
-        loadRosterBoard();
+        if (list && !append) list.innerHTML = skeletonRows(6);
+        if (!append) loadRosterBoard();
+        // "Load more" must not run twice for the same page.
+        if (append && roster.busy) return;
+        if (append) roster.busy = true;
         apiGet(q).then(function (d) {
             if (!d || d.status !== 'success') {
                 // The engine being unavailable is a distinct, actionable
@@ -3693,19 +3710,25 @@
                         + 'built on this server. Clear the search box to browse by '
                         + 'section, or ask an administrator to build the index.';
                 }
-                if (list) {
+                roster.busy = false;
+                if (list && !append) {
                     list.innerHTML = '<div class="mz-roster-empty">'
                         + '<i class="fa-solid fa-triangle-exclamation"></i><div>' + esc(msg) + '</div></div>';
                 }
                 renderRosterPager();
                 return;
             }
-            roster.items = d.items || [];
+            var fresh = d.items || [];
+            roster.items = append ? roster.items.concat(fresh) : fresh;
             roster.engine = d.engine || 'none';
             roster.total = d.total || 0;
             roster.page = d.page || 1;
             roster.pages = d.pages || 1;
+            roster.busy = false;
             if (d.summary) { roster.summary = d.summary; renderRosterBoard(d.summary); }
+            // Re-rendering the whole table would drop the appended rows'
+            // handlers, but it keeps the checkbox state and the row order
+            // honest — simpler and cheap at these sizes.
             renderRosterList(d.engine);
             renderRosterPager();
             rosterSyncBar();
@@ -3797,18 +3820,46 @@
         renderRosterSelectAll();
     }
 
+    // Same shape as the member lists (PaginatedList / FKSSPager):
+    //   Showing 1–50 of 464        Per page [50|100|200]   [Load more (414 left)]
+    //   ‹ Previous   Page 1 of 10   Next ›
+    // Previous/Next REPLACE the rows; Load more APPENDS them. The per-page
+    // choice is remembered per screen, like every other list in the app.
     function renderRosterPager() {
         var el = $('mzRosterPager');
         if (!el) return;
-        if (roster.pages <= 1 && roster.total <= roster.perPage) { el.innerHTML = ''; return; }
-        var from = (roster.page - 1) * roster.perPage + 1;
-        var to = Math.min(roster.page * roster.perPage, roster.total);
+        if (!roster.total) { el.innerHTML = ''; return; }
+
+        var shown = (roster.items || []).length;
+        var from = 1;                       // appended view always starts at row 1
+        var to = Math.min(roster.total, shown);
+        var left = Math.max(0, roster.total - to);
+        var pos = roster.pages <= 1 ? ''
+            : '<span class="mz-pager-pos">Page ' + roster.page + ' of ' + roster.pages + '</span>';
+
+        var sizes = ROSTER_SIZES.map(function (n) {
+            return '<option value="' + n + '"' + (n === roster.perPage ? ' selected' : '') + '>' + n + '</option>';
+        }).join('');
+
+        // Keep the toolbar select honest about the remembered choice.
+        var pp = $('mzRosterPerPage');
+        if (pp && parseInt(pp.value, 10) !== roster.perPage) pp.value = String(roster.perPage);
+
         el.innerHTML = '<div class="mz-pager-info">Showing ' + from + '–' + to + ' of ' + roster.total + '</div>'
             + '<div class="mz-pager-btns">'
-            + '<button type="button" class="btn-secondary btn-sm" ' + (roster.page <= 1 ? 'disabled' : '')
-            + ' onclick="Mezmur.rosterPage(' + (roster.page - 1) + ')"><i class="fa-solid fa-chevron-left"></i> Prev</button>'
-            + '<button type="button" class="btn-secondary btn-sm" ' + (roster.page >= roster.pages ? 'disabled' : '')
-            + ' onclick="Mezmur.rosterPage(' + (roster.page + 1) + ')">Next <i class="fa-solid fa-chevron-right"></i></button>'
+            + '<label class="mz-pager-pp">Per page <select class="school-input" aria-label="Rows per page"'
+            + ' onchange="Mezmur.rosterPerPage(this.value)">' + sizes + '</select></label>'
+            + (left > 0
+                ? '<button type="button" class="btn-secondary btn-sm mz-pager-more" onclick="Mezmur.rosterMore()">'
+                  + 'Load more (' + left + ' left)</button>'
+                : '<span class="mz-pager-done">\u2713 All ' + roster.total + ' shown</span>')
+            + (roster.pages > 1
+                ? '<button type="button" class="btn-secondary btn-sm" ' + (roster.page <= 1 ? 'disabled' : '')
+                  + ' onclick="Mezmur.rosterPage(' + (roster.page - 1) + ')"><i class="fa-solid fa-chevron-left"></i> Prev</button>'
+                  + pos
+                  + '<button type="button" class="btn-secondary btn-sm" ' + (roster.page >= roster.pages ? 'disabled' : '')
+                  + ' onclick="Mezmur.rosterPage(' + (roster.page + 1) + ')">Next <i class="fa-solid fa-chevron-right"></i></button>'
+                : '')
             + '</div>';
     }
 
@@ -3954,10 +4005,19 @@
         rosterLoad();
     }
 
+    // Append the next page under the rows already shown.
+    function rosterMore() {
+        if (roster.page >= roster.pages || roster.busy) return;
+        roster.page += 1;
+        rosterLoad(true);
+    }
+
     function rosterPerPage(v) {
         var n = parseInt(v, 10);
-        if ([50, 100, 200].indexOf(n) < 0) return;
+        if (ROSTER_SIZES.indexOf(n) < 0) return;
         roster.perPage = n;
+        // Remembered per screen, exactly like the member lists.
+        try { window.localStorage.setItem(ROSTER_PP_KEY, String(n)); } catch (e) { /* private mode */ }
         roster.page = 1;
         rosterLoad();
     }
@@ -4105,7 +4165,7 @@
         rosterPickSection: rosterPickSection, rosterToggle: rosterToggle,
         rosterToggleAll: rosterToggleAll, rosterClearSel: rosterClearSel,
         rosterSearchInput: rosterSearchInput, rosterClearSearch: rosterClearSearch,
-        rosterPage: rosterPage, rosterPerPage: rosterPerPage,
+        rosterPage: rosterPage, rosterPerPage: rosterPerPage, rosterMore: rosterMore,
         rosterMove: rosterMove, rosterUnassign: rosterUnassign,
         rosterSelectAllInSection: rosterSelectAllInSection,
         rosterMemberHistory: rosterMemberHistory,
