@@ -833,7 +833,7 @@
     // ══════════════════════════════════════════════════════════
     // LAZY TAB LOADING — data fetches on first tab activation
     // ══════════════════════════════════════════════════════════
-    var tabLoaded = { overview: false, library: false, attendance: false, analytics: false, takers: false };
+    var tabLoaded = { overview: false, library: false, attendance: false, analytics: false, takers: false, roster: false };
 
     function loadTab(name) {
         if (name === 'overview' && !tabLoaded.overview) {
@@ -857,6 +857,9 @@
         } else if (name === 'takers' && !tabLoaded.takers) {
             tabLoaded.takers = true;
             loadTakers();
+        } else if (name === 'roster' && !tabLoaded.roster) {
+            tabLoaded.roster = true;
+            rosterLoad();
         }
     }
 
@@ -3628,7 +3631,334 @@
     });
 
     // Public API (inline onclick handlers in the shell)
+    // ══════════════════════════════════════════════════════════
+    // MODULE — SECTION ROSTER (assign / promote / unassign)
+    // ══════════════════════════════════════════════════════════
+    // Design goals, in priority order:
+    //   1. Find a member in two keystrokes (search is debounced and
+    //      the server ranks through the shared search engine).
+    //   2. Act on many at once — checkbox selection survives paging
+    //      and filtering, so "filter → select all → move" works.
+    //   3. Never lose work silently: the action bar states how many
+    //      will move, and the result toast reports moved vs skipped.
+    var roster = {
+        section: '',        // '' = unassigned bucket
+        q: '',
+        page: 1,
+        perPage: 50,
+        total: 0,
+        pages: 1,
+        items: [],
+        sel: {},            // id -> true, survives paging
+        summary: null,
+        busy: false,
+        timer: null
+    };
+
+    function rosterIsUnassigned(sec) {
+        return !sec || sec === '—' || sec === '\u2014';
+    }
+
+    function rosterLoad() {
+        var q = 'action=section_roster' +
+            '&section=' + encodeURIComponent(roster.section || '') +
+            '&q=' + encodeURIComponent(roster.q || '') +
+            '&page=' + roster.page +
+            '&per_page=' + roster.perPage;
+        var list = $('mzRosterList');
+        if (list) list.innerHTML = skeletonRows(6);
+        loadRosterBoard();
+        apiGet(q).then(function (d) {
+            if (!d || d.status !== 'success') {
+                if (list) list.innerHTML = '<div class="mz-roster-empty">' + esc((d && d.message) || 'Could not load the roster.') + '</div>';
+                return;
+            }
+            roster.items = d.items || [];
+            roster.total = d.total || 0;
+            roster.page = d.page || 1;
+            roster.pages = d.pages || 1;
+            if (d.summary) { roster.summary = d.summary; renderRosterBoard(d.summary); }
+            renderRosterList(d.engine);
+            renderRosterPager();
+            rosterSyncBar();
+        }).catch(function (e) {
+            if (list) list.innerHTML = '<div class="mz-roster-empty">' + esc(e && e.message || 'Could not load the roster.') + '</div>';
+        });
+    }
+
+    function loadRosterBoard() {
+        apiGet('action=section_summary').then(function (d) {
+            if (d && d.status === 'success') { roster.summary = d; renderRosterBoard(d); }
+        }).catch(function () { /* board is informational; the list still works */ });
+    }
+
+    function renderRosterBoard(d) {
+        var el = $('mzSecBoard');
+        if (!el || !d || !d.items) return;
+        var total = d.total || 0;
+        var html = d.items.map(function (s) {
+            var active = (rosterIsUnassigned(s.section) && rosterIsUnassigned(roster.section))
+                || (!rosterIsUnassigned(s.section) && s.section === roster.section);
+            var isUn = rosterIsUnassigned(s.section);
+            var n = s.members || 0;
+            var pct = total > 0 ? Math.round(n * 100 / total) : 0;
+            var meta = isUn ? 'No section' : (s.ages ? (s.letter + ' · ' + s.ages) : '');
+            return '<button type="button" class="mz-sec-lane' + (active ? ' is-active' : '') + (isUn ? ' is-unassigned' : '') + '"'
+                + ' onclick="Mezmur.rosterPickSection(' + JSON.stringify(String(s.section)).replace(/"/g, '&quot;') + ')"'
+                + ' aria-pressed="' + (active ? 'true' : 'false') + '">'
+                + '<span class="mz-sec-lane-name amharic">' + esc(isUn ? 'Unassigned' : s.section) + '</span>'
+                + '<span class="mz-sec-lane-meta">' + esc(meta) + '</span>'
+                + '<span class="mz-sec-lane-count">' + n + '</span>'
+                + '<span class="mz-sec-lane-bar" style="width:' + pct + '%"></span>'
+                + '</button>';
+        }).join('');
+        el.innerHTML = html;
+
+        // Target dropdown always offers every section + Unassigned.
+        var sel = $('mzRosterTarget');
+        if (sel) {
+            var cur = sel.value;
+            var opts = (roster.summary && roster.summary.items ? roster.summary.items : [])
+                .filter(function (s) { return s.canonical; })
+                .map(function (s) {
+                    return '<option value="' + esc(s.section) + '">' + esc(s.section) + (s.ages ? ' (' + esc(s.ages) + ')' : '') + '</option>';
+                }).join('');
+            sel.innerHTML = opts || '<option value="">No sections</option>';
+            if (cur) sel.value = cur;
+        }
+    }
+
+    function renderRosterList(engine) {
+        var el = $('mzRosterList');
+        if (!el) return;
+        if (!roster.items.length) {
+            el.innerHTML = '<div class="mz-roster-empty">'
+                + '<i class="fa-solid fa-user-check"></i>'
+                + '<div>' + (roster.q ? 'No member matches “' + esc(roster.q) + '” here.' : 'This section is empty.') + '</div>'
+                + '</div>';
+            return;
+        }
+        var rows = roster.items.map(function (m) {
+            var checked = !!roster.sel[m.id];
+            var secLabel = rosterIsUnassigned(m.section) ? '—' : m.section;
+            var meta = [];
+            if (m.member_code) meta.push(m.member_code);
+            if (m.age != null) meta.push(m.age + ' yrs');
+            if (m.gender) meta.push(m.gender === 'female' ? 'F' : 'M');
+            return '<tr class="' + (checked ? 'is-selected' : '') + '" data-id="' + m.id + '" onclick="Mezmur.rosterToggle(' + m.id + ', event)">'
+                + '<td class="mz-roster-cb"><input type="checkbox" tabindex="-1" ' + (checked ? 'checked' : '') + ' aria-label="Select ' + esc(m.name) + '"></td>'
+                + '<td class="mz-roster-name"><div class="amharic">' + esc(m.name || m.full_name) + '</div>'
+                + '<div class="mz-roster-sub">' + esc(meta.join(' · ')) + '</div></td>'
+                + '<td class="mz-roster-sec">' + (rosterIsUnassigned(m.section)
+                    ? '<span class="mz-badge-un">Unassigned</span>'
+                    : sectionBadge(secLabel)) + '</td>'
+                + '<td class="mz-roster-phone">' + esc(m.phone || '') + '</td>'
+                + '</tr>';
+        }).join('');
+        el.innerHTML = '<table class="school-table mz-roster-table"><thead><tr>'
+            + '<th style="width:34px"></th><th>Member</th><th>Section</th><th>Phone</th>'
+            + '</tr></thead><tbody>' + rows + '</tbody></table>';
+        var all = $('mzRosterAll');
+        if (all) all.checked = roster.items.length > 0 && roster.items.every(function (m) { return roster.sel[m.id]; });
+    }
+
+    function renderRosterPager() {
+        var el = $('mzRosterPager');
+        if (!el) return;
+        if (roster.pages <= 1 && roster.total <= roster.perPage) { el.innerHTML = ''; return; }
+        var from = (roster.page - 1) * roster.perPage + 1;
+        var to = Math.min(roster.page * roster.perPage, roster.total);
+        el.innerHTML = '<div class="mz-pager-info">Showing ' + from + '–' + to + ' of ' + roster.total + '</div>'
+            + '<div class="mz-pager-btns">'
+            + '<button type="button" class="btn-secondary btn-sm" ' + (roster.page <= 1 ? 'disabled' : '')
+            + ' onclick="Mezmur.rosterPage(' + (roster.page - 1) + ')"><i class="fa-solid fa-chevron-left"></i> Prev</button>'
+            + '<button type="button" class="btn-secondary btn-sm" ' + (roster.page >= roster.pages ? 'disabled' : '')
+            + ' onclick="Mezmur.rosterPage(' + (roster.page + 1) + ')">Next <i class="fa-solid fa-chevron-right"></i></button>'
+            + '</div>';
+    }
+
+    function rosterSelCount() {
+        var n = 0;
+        for (var k in roster.sel) { if (roster.sel[k]) n++; }
+        return n;
+    }
+
+    function rosterSyncBar() {
+        var n = rosterSelCount();
+        var bar = $('mzRosterBar');
+        if (bar) bar.hidden = n === 0;
+        var c = $('mzRosterSelCount');
+        if (c) c.textContent = String(n);
+        var tot = $('mzRosterCount');
+        if (tot) tot.textContent = String(n);
+    }
+
+    function rosterToggle(id, ev) {
+        if (ev) {
+            // Clicking the row toggles; clicking the box itself is handled
+            // by the same path (prevent the native double-toggle).
+            if (ev.target && ev.target.tagName === 'INPUT') ev.preventDefault();
+        }
+        id = parseInt(id, 10);
+        if (!id) return;
+        if (roster.sel[id]) { delete roster.sel[id]; } else { roster.sel[id] = true; }
+        var tr = document.querySelector('#mzRosterList tr[data-id="' + id + '"]');
+        if (tr) {
+            tr.classList.toggle('is-selected', !!roster.sel[id]);
+            var cb = tr.querySelector('input[type=checkbox]');
+            if (cb) cb.checked = !!roster.sel[id];
+        }
+        rosterSyncBar();
+    }
+
+    function rosterToggleAll(on) {
+        roster.items.forEach(function (m) {
+            if (on) { roster.sel[m.id] = true; } else { delete roster.sel[m.id]; }
+        });
+        renderRosterList();
+        rosterSyncBar();
+    }
+
+    function rosterClearSel() {
+        roster.sel = {};
+        renderRosterList();
+        rosterSyncBar();
+    }
+
+    function rosterPickSection(sec) {
+        roster.section = rosterIsUnassigned(sec) ? '' : String(sec);
+        roster.page = 1;
+        rosterLoad();
+    }
+
+    function rosterSearchInput() {
+        var el = $('mzRosterQ');
+        var clear = $('mzRosterClear');
+        roster.q = el ? el.value.trim() : '';
+        if (clear) clear.style.display = roster.q ? '' : 'none';
+        if (roster.timer) clearTimeout(roster.timer);
+        // 260 ms feels instant but collapses a fast typist into one request.
+        roster.timer = setTimeout(function () { roster.page = 1; rosterLoad(); }, 260);
+    }
+
+    function rosterClearSearch() {
+        var el = $('mzRosterQ');
+        if (el) el.value = '';
+        roster.q = '';
+        var clear = $('mzRosterClear');
+        if (clear) clear.style.display = 'none';
+        roster.page = 1;
+        rosterLoad();
+    }
+
+    function rosterPage(p) {
+        if (p < 1 || p > roster.pages) return;
+        roster.page = p;
+        rosterLoad();
+    }
+
+    function rosterPerPage(v) {
+        var n = parseInt(v, 10);
+        if ([50, 100, 200].indexOf(n) < 0) return;
+        roster.perPage = n;
+        roster.page = 1;
+        rosterLoad();
+    }
+
+    function rosterRefresh() {
+        loadRosterBoard();
+        rosterLoad();
+    }
+
+    function rosterSelectedIds() {
+        var ids = [];
+        for (var k in roster.sel) { if (roster.sel[k]) ids.push(parseInt(k, 10)); }
+        return ids;
+    }
+
+    function rosterPost(action, extra) {
+        if (roster.busy) return;
+        var ids = rosterSelectedIds();
+        if (!ids.length) { window.toast('Select at least one member first.', 'e'); return; }
+        roster.busy = true;
+        var payload = { action: action, member_ids: ids };
+        // The pre-image makes the move safe: the server only touches rows
+        // still in the section we are looking at.
+        payload.expected = roster.section || '—';
+        for (var k in extra) { payload[k] = extra[k]; }
+        apiPost(payload).then(function (d) {
+            roster.busy = false;
+            if (!d || d.status !== 'success') {
+                window.toast((d && d.message) || 'Could not move the members.', 'e');
+                return;
+            }
+            window.toast(d.message || 'Done.', 's');
+            roster.sel = {};
+            if (d.summary) { roster.summary = d.summary; renderRosterBoard(d.summary); }
+            rosterLoad();
+            rosterSyncBar();
+        }).catch(function (e) {
+            roster.busy = false;
+            window.toast((e && e.message) || 'Could not move the members.', 'e');
+        });
+    }
+
+    function rosterMove() {
+        var sel = $('mzRosterTarget');
+        var to = sel ? sel.value : '';
+        if (!to) { window.toast('Choose a section to move them to.', 'e'); return; }
+        if (to === roster.section) { window.toast('They are already in that section.', 'e'); return; }
+        rosterPost('section_assign', { section: to });
+    }
+
+    function rosterUnassign() {
+        rosterPost('section_unassign', {});
+    }
+
+    function rosterHistory() {
+        apiGet('action=section_moves&limit=50').then(function (d) {
+            if (!d || d.status !== 'success') return;
+            var items = d.items || [];
+            var html = items.length
+                ? '<table class="school-table"><thead><tr><th>When</th><th>What</th></tr></thead><tbody>'
+                    + items.map(function (r) {
+                        return '<tr><td class="mz-hist-when">' + esc(fmtDate(r.at, 'long')) + '</td>'
+                            + '<td>' + esc(r.details) + '</td></tr>';
+                    }).join('') + '</tbody></table>'
+                : '<div class="mz-roster-empty">No section moves recorded yet.</div>';
+            openGenericModal('mzRosterHistoryModal', 'Section move history', html);
+        }).catch(function () {});
+    }
+
+    // Minimal generic modal: the module has closeModalF but no HTML setter.
+    function openGenericModal(id, title, bodyHtml) {
+        var modal = $(id);
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.className = 'school-modal';
+            modal.id = id;
+            modal.setAttribute('role', 'dialog');
+            modal.setAttribute('aria-modal', 'true');
+            modal.innerHTML = '<div class="school-modal-box">'
+                + '<div class="school-modal-head"><h3></h3>'
+                + '<button type="button" class="school-modal-x" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>'
+                + '<div class="school-modal-body"></div></div>';
+            document.body.appendChild(modal);
+            modal.querySelector('.school-modal-x').addEventListener('click', function () { modal.classList.remove('active'); });
+        }
+        modal.querySelector('.school-modal-head h3').textContent = title;
+        modal.querySelector('.school-modal-body').innerHTML = bodyHtml;
+        modal.classList.add('active');
+    }
+
     window.Mezmur = {
+        // section roster
+        rosterRefresh: rosterRefresh, rosterHistory: rosterHistory,
+        rosterPickSection: rosterPickSection, rosterToggle: rosterToggle,
+        rosterToggleAll: rosterToggleAll, rosterClearSel: rosterClearSel,
+        rosterSearchInput: rosterSearchInput, rosterClearSearch: rosterClearSearch,
+        rosterPage: rosterPage, rosterPerPage: rosterPerPage,
+        rosterMove: rosterMove, rosterUnassign: rosterUnassign,
         // overview
         loadOverview: loadOverview,
         migrateSchema: migrateSchema, reloadTakers: loadTakers, libReload: loadList,

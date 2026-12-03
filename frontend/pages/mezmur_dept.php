@@ -51,6 +51,7 @@ ob_start();
                 <li><button class="school-nav-link" data-section="library"><i class="fa-solid fa-book-open"></i> Hymn Library</button></li>
                 <li><button class="school-nav-link" data-section="catalog"><i class="fa-solid fa-tags"></i> Catalog</button></li>
                 <li><button class="school-nav-link" data-section="attendance"><i class="fa-solid fa-inbox"></i> Submissions</button></li>
+                <li><button class="school-nav-link" data-section="roster"><i class="fa-solid fa-users-gear"></i> Section Roster</button></li>
                 <li><button class="school-nav-link" data-section="analytics"><i class="fa-solid fa-chart-column"></i> Analytics</button></li>
                 <li><button class="school-nav-link" data-section="takers"><i class="fa-solid fa-user-shield"></i> Attendance Takers</button></li>
                 <li><button class="school-nav-link" data-comm-open="inbox"><i class="fa-solid fa-comments"></i> Communication</button></li>
@@ -459,6 +460,77 @@ ob_start();
             </section>
 
             <!-- ═══ ANALYTICS SECTION ═══ -->
+            <!-- ═══ SECTION ROSTER — assign / promote / unassign ═══ -->
+            <section id="section-roster" class="school-section" data-section="roster">
+
+                <div class="page-head">
+                    <div>
+                        <h2><i class="fa-solid fa-users-gear"></i> Section Roster</h2>
+                        <div class="page-head-sub">Pick members, then move them to another section — or unassign them. Changes are audited.</div>
+                    </div>
+                    <div class="page-head-actions">
+                        <button class="btn-secondary" type="button" onclick="Mezmur.rosterRefresh()"><i class="fa-solid fa-sync"></i> Refresh</button>
+                        <button class="btn-secondary" type="button" onclick="Mezmur.rosterHistory()" title="Recent section moves"><i class="fa-solid fa-clock-rotate-left"></i> History</button>
+                    </div>
+                </div>
+
+                <!-- Section board: click a lane to load its roster -->
+                <div id="mzSecBoard" class="mz-sec-board" role="group" aria-label="Sections"></div>
+
+                <!-- Workspace: filter + list + action bar -->
+                <div class="school-card mz-roster-card">
+
+                    <!-- Toolbar -->
+                    <div class="mz-roster-toolbar">
+                        <div class="mz-roster-search">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input id="mzRosterQ" type="search" autocomplete="off"
+                                   placeholder="Search name, father's name or member code…"
+                                   aria-label="Search members"
+                                   oninput="Mezmur.rosterSearchInput()">
+                            <button type="button" class="mz-roster-clear" id="mzRosterClear"
+                                    onclick="Mezmur.rosterClearSearch()" aria-label="Clear search"
+                                    style="display:none;"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <label class="mz-roster-check">
+                            <input type="checkbox" id="mzRosterAll" onchange="Mezmur.rosterToggleAll(this.checked)">
+                            <span>Select all <b id="mzRosterCount">0</b></span>
+                        </label>
+                        <select id="mzRosterPerPage" class="school-input mz-roster-pp"
+                                aria-label="Rows per page" onchange="Mezmur.rosterPerPage(this.value)">
+                            <option value="50">50 / page</option>
+                            <option value="100">100 / page</option>
+                            <option value="200">200 / page</option>
+                        </select>
+                    </div>
+
+                    <!-- Sticky action bar: appears when a selection exists -->
+                    <div id="mzRosterBar" class="mz-roster-bar" hidden>
+                        <div class="mz-roster-bar-count"><b id="mzRosterSelCount">0</b> selected</div>
+                        <div class="mz-roster-bar-actions">
+                            <label class="visually-hidden" for="mzRosterTarget">Move to</label>
+                            <select id="mzRosterTarget" class="school-input"></select>
+                            <button class="btn-primary" type="button" onclick="Mezmur.rosterMove()">
+                                <i class="fa-solid fa-arrow-right-arrow-left"></i> Move
+                            </button>
+                            <button class="btn-secondary" type="button" onclick="Mezmur.rosterUnassign()"
+                                    title="Remove these members from their section — they appear under Unassigned">
+                                <i class="fa-solid fa-user-slash"></i> Unassign
+                            </button>
+                            <button class="btn-secondary" type="button" onclick="Mezmur.rosterClearSel()">
+                                <i class="fa-solid fa-xmark"></i> Clear
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- List -->
+                    <div id="mzRosterList" class="table-shell mz-roster-list" aria-live="polite"></div>
+
+                    <!-- Pager -->
+                    <div id="mzRosterPager" class="mz-roster-pager"></div>
+                </div>
+            </section>
+
             <section id="section-analytics" class="school-section" data-section="analytics">
 
                 <div class="page-head">
@@ -987,6 +1059,7 @@ ob_start();
         <button class="school-bottom-nav-btn" data-section="attendance" aria-label="Attendance"><i class="fa-solid fa-calendar-check"></i><span>Attend</span></button>
         <button class="school-bottom-nav-btn" data-section="analytics" aria-label="Analytics"><i class="fa-solid fa-chart-column"></i><span>Analyze</span></button>
         <button class="school-bottom-nav-btn" data-section="takers" aria-label="Attendance takers"><i class="fa-solid fa-user-shield"></i><span>Takers</span></button>
+        <button class="school-bottom-nav-btn" data-section="roster" aria-label="Section roster"><i class="fa-solid fa-users-gear"></i><span>Roster</span></button>
         <a class="school-bottom-account-link" href="<?= e(ssms_app_url('admin/account.php')) ?>" aria-label="My profile"><i class="fa-solid fa-user"></i><span>Profile</span></a>
     </div>
 </nav>

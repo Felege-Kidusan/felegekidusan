@@ -95,7 +95,7 @@ $action  = $_REQUEST['action'] ?? '';
 $adminId = (int)($_SESSION['admin_id'] ?? 0);
 
 // State-changing actions must arrive via POST (CSRF-protected above).
-$__postActions = ['save', 'set_status', 'save_sheet', 'day_create', 'submission_review', 'migrate', 'save_category', 'category_status', 'category_image', 'category_image_remove', 'save_zemarian', 'zemarian_status', 'zemarian_image', 'zemarian_image_remove', 'art_upload', 'art_remove', 'audio_presign', 'audio_confirm', 'audio_remove', 'audio_set_duration', 'lyrics_synced_save'];
+$__postActions = ['save', 'set_status', 'save_sheet', 'day_create', 'submission_review', 'migrate', 'save_category', 'category_status', 'category_image', 'category_image_remove', 'save_zemarian', 'zemarian_status', 'zemarian_image', 'zemarian_image_remove', 'art_upload', 'art_remove', 'audio_presign', 'audio_confirm', 'audio_remove', 'audio_set_duration', 'lyrics_synced_save', 'section_assign', 'section_unassign'];
 if (in_array($action, $__postActions, true) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
     mezmur_respond(['status' => 'error', 'message' => 'Use POST for this action.']);
 }
@@ -116,12 +116,15 @@ require_once __DIR__ . '/backend/services/MezmurMediaService.php';
 // The web controller declares this dependency explicitly (defense in
 // depth): art_upload/art_remove below call it directly.
 require_once __DIR__ . '/backend/services/MezmurArtService.php';
+require_once __DIR__ . '/backend/services/MezmurSectionService.php';
+require_once __DIR__ . '/backend/services/MemberSearchService.php';
 
 use App\Services\MezmurAttendanceService;
 use App\Services\MezmurSubmissionService;
 use App\Services\MezmurHymnService;
 use App\Services\MezmurMediaService;
 use App\Services\MezmurArtService;
+use App\Services\MezmurSectionService;
 
 // ── 5. Rate limiting (per user; DB-backed with file fallback) ─
 $__rl = new \App\Services\SecurityRateLimiter(
@@ -1054,6 +1057,215 @@ try {
         // ── SECTIONS (for [Section ▾] selectors) ───────────────
         case 'sections': {
             mezmur_respond(['status' => 'success', 'items' => MezmurAttendanceService::sectionListWithCounts($conn)]);
+        }
+
+        // ── SECTION ROSTER (assign / promote / unassign) ──────
+        // GET  action=section_roster[&section=&q=&page=&per_page=]
+        //   Members of one section (or the unassigned bucket) with the
+        //   shared ranked search engine behind the free-text box.
+        case 'section_roster': {
+            $section  = trim((string)($_GET['section'] ?? ''));
+            $q        = trim((string)($_GET['q'] ?? ''));
+            $page     = max(1, (int)($_GET['page'] ?? 1));
+            $perPage  = (int)($_GET['per_page'] ?? 50);
+            $perPage  = max(25, min(200, $perPage));
+            $summary  = MezmurSectionService::summary($conn);
+
+            $secExpr = \App\Services\MemberCategory::sqlSectionExpr('members', 'current_section', 'age_group');
+            $excl = \App\Services\DepartmentStatusService::exclusionSql($conn, 'mezmur', 'members.id', null);
+
+            // Which bucket? '' / '—' = unassigned; else a canonical name.
+            $where = ["status = 'active'{$excl}"];
+            $types = '';
+            $params = [];
+            if ($section === '' || $section === MezmurSectionService::UNASSIGNED) {
+                // Unassigned = the CASE falls through to its final ELSE.
+                // NOTE: sqlSectionExpr() always yields a non-NULL string —
+                // its last arm is `ELSE '—'` — so an `IS NULL` test here
+                // would match nothing and the bucket would look empty even
+                // when it is full. The fallback covers installations where
+                // the helper is older and does return NULL.
+                $where[] = "($secExpr = '—' OR $secExpr IS NULL)";
+            } else {
+                $canonical = \App\Services\MemberCategory::canonicalizeSection($section);
+                $where[] = "($secExpr = ? OR current_section = ?)";
+                $types .= 'ss';
+                $params[] = $canonical;
+                $params[] = $section;
+            }
+            $whereSql = implode(' AND ', $where);
+
+            // ── ranked search over the shared engine ────────────
+            // MemberSearchService ranks Ethiopian + Latin text (fuzzy,
+            // prefix fan-out, exact-ID boost). If the engine is not
+            // deployed (no sqlite/vendor) we fall back to the same LIKE
+            // shape the rest of the module uses, so search never dies.
+            $ranked = null;
+            $engine = 'none';
+            if ($q !== '') {
+                $ranked = \App\Services\MemberSearchService::searchRanked($q, 500, []);
+                if ($ranked !== null && isset($ranked['ids'])) {
+                    $engine = 'ranked';
+                    $ids = array_values(array_map('intval', $ranked['ids']));
+                    if ($ids === []) {
+                        // Honest empty result: never fall through to an
+                        // unfiltered listing when the engine found nothing.
+                        mezmur_respond([
+                            'status'  => 'success',
+                            'engine'  => $engine,
+                            'section' => $section,
+                            'items'   => [],
+                            'total'   => 0,
+                            'page'    => 1,
+                            'pages'   => 1,
+                            'summary' => $summary,
+                        ]);
+                    }
+                    // Intersect with the section filter via SQL, then
+                    // restore the engine's rank order in PHP.
+                    $ph = implode(',', array_fill(0, count($ids), '?'));
+                    $where[] = "id IN ($ph)";
+                    $types .= str_repeat('i', count($ids));
+                    foreach ($ids as $id) { $params[] = $id; }
+                    $whereSql = implode(' AND ', $where);
+                } else {
+                    $engine = 'like';
+                    $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_substr($q, 0, 100)) . '%';
+                    $where[] = "(student_name LIKE ? OR father_name LIKE ? OR full_name_am LIKE ? OR member_code LIKE ?)";
+                    $types .= 'ssss';
+                    array_push($params, $like, $like, $like, $like);
+                    $whereSql = implode(' AND ', $where);
+                }
+            }
+
+            $total = 0;
+            $cst = $conn->prepare("SELECT COUNT(*) AS c FROM members WHERE $whereSql");
+            if ($cst) {
+                if ($types !== '') { $cst->bind_param($types, ...$params); }
+                $cst->execute();
+                $total = (int)($cst->get_result()->fetch_assoc()['c'] ?? 0);
+                $cst->close();
+            }
+
+            $offset = ($page - 1) * $perPage;
+            $stmt = $conn->prepare(
+                "SELECT id, member_code, student_name, father_name, full_name_am,
+                        current_section, age_group, age, gender, phone_number,
+                        date_of_birth, dob_ec_year, dob_ec_month, dob_ec_day,
+                        $secExpr AS section
+                 FROM members
+                 WHERE $whereSql
+                 ORDER BY member_code IS NULL, member_code, student_name
+                 LIMIT ? OFFSET ?"
+            );
+            $items = [];
+            if ($stmt) {
+                $allTypes = $types . 'ii';
+                $allParams = array_merge($params, [$perPage, $offset]);
+                $stmt->bind_param($allTypes, ...$allParams);
+                $stmt->execute();
+                $res = $stmt->get_result();
+                while ($r = $res->fetch_assoc()) {
+                    $items[] = [
+                        'id'          => (int)$r['id'],
+                        'member_code' => (string)($r['member_code'] ?? ''),
+                        'name'        => trim((string)($r['student_name'] ?? '') . ' ' . (string)($r['father_name'] ?? '')),
+                        'full_name'   => (string)($r['full_name_am'] ?? ''),
+                        'section'     => (string)($r['section'] ?? MezmurSectionService::UNASSIGNED),
+                        'age_group'   => (string)($r['age_group'] ?? ''),
+                        'age'         => $r['age'] !== null ? (int)$r['age'] : null,
+                        'gender'      => (string)($r['gender'] ?? ''),
+                        'phone'       => (string)($r['phone_number'] ?? ''),
+                    ];
+                }
+                $stmt->close();
+            }
+
+            // Restore engine rank order (SQL ordering is by code/name).
+            if ($engine === 'ranked' && $ranked !== null) {
+                $rank = [];
+                foreach ($ranked['ids'] as $pos => $id) { $rank[(int)$id] = $pos; }
+                usort($items, static fn(array $a, array $b): int
+                    => ($rank[$a['id']] ?? PHP_INT_MAX) <=> ($rank[$b['id']] ?? PHP_INT_MAX));
+            }
+
+            mezmur_respond([
+                'status'  => 'success',
+                'engine'  => $engine,
+                'section' => $section,
+                'items'   => $items,
+                'total'   => $total,
+                'page'    => $page,
+                'per_page'=> $perPage,
+                'pages'   => max(1, (int)ceil($total / $perPage)),
+                'summary' => $summary,
+            ]);
+        }
+
+        // GET action=section_summary — board counts only (cheap refresh).
+        case 'section_summary': {
+            mezmur_respond(['status' => 'success'] + MezmurSectionService::summary($conn));
+        }
+
+        // POST action=section_assign   {section, expected?, member_ids[], reason?}
+        // POST action=section_unassign {expected?, member_ids[], reason?}
+        case 'section_assign':
+        case 'section_unassign': {
+            if (!in_array($mezmurRole, ['super_admin', 'school_admin', 'mezmur_dept'], true)) {
+                mezmur_respond(['status' => 'error', 'message' => 'You do not have permission to move members between sections.']);
+            }
+            $rawIds = $_POST['member_ids'] ?? [];
+            if (is_string($rawIds)) {
+                $decoded = json_decode($rawIds, true);
+                $rawIds = is_array($decoded) ? $decoded : [];
+            }
+            if (!is_array($rawIds)) { $rawIds = []; }
+            $ids = [];
+            foreach ($rawIds as $id) {
+                $id = (int)$id;
+                if ($id > 0) { $ids[] = $id; }
+            }
+            $reason  = isset($_POST['reason']) ? (string)$_POST['reason'] : '';
+            $expected = isset($_POST['expected']) && $_POST['expected'] !== ''
+                ? (string)$_POST['expected'] : null;
+
+            if ($action === 'section_assign') {
+                $result = MezmurSectionService::assignSection(
+                    $conn, $ids, (string)($_POST['section'] ?? ''), $expected, $adminId, $reason
+                );
+            } else {
+                $result = MezmurSectionService::unassignSection($conn, $ids, $expected, $adminId, $reason);
+            }
+
+            if (!empty($result['ok']) && class_exists('\\App\\Services\\SecurityAuditService')) {
+                try {
+                    // Signature: record($conn, $action, $details, $entityType, $entityId)
+                    \App\Services\SecurityAuditService::record($conn, $action, [
+                        'moved'   => (int)($result['moved'] ?? 0),
+                        'to'      => (string)($_POST['section'] ?? ''),
+                        'from'    => (string)($expected ?? ''),
+                    ], 'members', null);
+                } catch (\Throwable $auditError) {
+                    error_log('section move audit failed: ' . $auditError->getMessage());
+                }
+            }
+
+            mezmur_respond([
+                'status'  => !empty($result['ok']) ? 'success' : 'error',
+                'message' => $result['message'],
+                'moved'   => (int)($result['moved'] ?? 0),
+                'skipped' => (int)($result['skipped'] ?? 0),
+                'details' => $result['details'] ?? [],
+                'summary' => MezmurSectionService::summary($conn),
+            ]);
+        }
+
+        // GET action=section_moves — recent audit trail for this module.
+        case 'section_moves': {
+            mezmur_respond([
+                'status' => 'success',
+                'items'  => MezmurSectionService::recentMoves($conn, (int)($_GET['limit'] ?? 50)),
+            ]);
         }
 
         // ── OVERVIEW (single batched read — BFF pattern) ───────
