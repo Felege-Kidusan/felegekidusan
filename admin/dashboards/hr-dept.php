@@ -2325,6 +2325,7 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
 <script src="/admin/js/paginated-list.js?v=20261022p"></script>
 <script>window.WBWS_SECTIONS=<?= json_encode(array_map(static function($sec){return $sec['am'].' ('.$sec['letter'].')';}, \App\Services\MemberCategory::sections()), JSON_UNESCAPED_UNICODE) ?>;</script>
         <script src="/admin/js/all-members.js?v=20261022p" defer></script>
+<script src="/admin/js/section_roster.js?v=<?= SSMS_ASSET_VER ?>" defer></script>
 <script src="/admin/js/manage-members.js" defer></script>
 <script src="/admin/js/guardian_picker.js?v=<?= SSMS_ASSET_VER ?>"></script>
 <script src="/admin/js/member_nav.js?v=<?= SSMS_ASSET_VER ?>"></script>
@@ -2431,6 +2432,20 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
     </div>
 </section>
 <!-- ID CARD SECTION END -->
+
+
+            <!-- ════════════════════════════════════════════════════════
+                 SECTIONS — the shared section roster.
+                 The sections are the Sunday school's GLOBAL age buckets
+                 (ህጻናት / ማዕከላዊያን / ወጣቶች), not a per-department grouping: a
+                 member moved here is in that section everywhere, and the
+                 Mezmur and Information dashboards see the same change.
+                 Renderer: admin/js/section_roster.js (FKSSSectionRoster),
+                 endpoint: admin/api_section_roster.php.
+            ════════════════════════════════════════════════════════ -->
+            <section id="section-sections" class="content-section">
+                <div id="fkssSectionRosterHost"></div>
+            </section>
 
             <!-- GROUPS -->
             <section id="section-groups" class="content-section">
@@ -2868,6 +2883,11 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
                     <i class="fa-solid fa-layer-group text-base mb-0.5"></i>
                     <span class="text-[10px] whitespace-nowrap">Groups</span>
                 </button>
+                <button data-section="sections"
+                        class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
+                    <i class="fa-solid fa-users-gear text-base mb-0.5"></i>
+                    <span class="text-[10px] whitespace-nowrap">Sections</span>
+                </button>
                 <button data-section="reports"
                         class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
                     <i class="fa-solid fa-file-lines text-base mb-0.5"></i>
@@ -2971,6 +2991,14 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
         if (name === 'reports') {
             try { HrReports.init(); } catch (e) { console.error(e); }
             try { if (window.AttendanceHub) AttendanceHub.init(); } catch (e) { console.error(e); }
+        }
+        if (name === 'sections' && window.FKSSSectionRoster) {
+            // Shared section roster — mounted lazily on first open.
+            window.FKSSSectionRoster.mount({
+                host: '#fkssSectionRosterHost',
+                dept: 'hr',
+                autoLoad: true
+            });
         }
         if (name === 'profile' && typeof window.loadTabProfile === 'function') {
             window.loadTabProfile();
