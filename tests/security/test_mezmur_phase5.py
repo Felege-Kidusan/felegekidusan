@@ -219,7 +219,7 @@ class MezmurPhase5Tests(unittest.TestCase):
         self.assertIn("The server took too long to answer", self.js)
 
     def test_js_lazy_tabs(self):
-        self.assertIn("var tabLoaded = { overview: false, library: false, attendance: false, analytics: false, takers: false };", self.js)
+        self.assertIn("var tabLoaded = { overview: false, library: false, attendance: false, analytics: false, takers: false, roster: false };", self.js)
         self.assertIn("window.switchSection = function (name) {", self.js)
         self.assertIn("_origSwitch(name);", self.js)
         # DOMContentLoaded loads ONLY the active tab (wiring block)
