@@ -43,6 +43,7 @@ ENTRY_POINTS = [
     "admin/api_communication.php",
     "admin/api_education.php",
     "admin/api_attendance.php",
+    "admin/api_section_roster.php",
     "admin/api_hr_attendance.php",
     "api/v1/routes/hr.php",
     "api/v1/routes/mezmur.php",

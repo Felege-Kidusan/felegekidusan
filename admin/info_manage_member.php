@@ -1065,13 +1065,26 @@ $mmRoles = [
                                     </span>
                                 </div>
                                 <div class="mm-info"><span class="mm-info-label">Age</span><span class="mm-info-value"><?= !empty($m['age']) ? (int)$m['age'].' years old' : '<span class="mm-info-value muted">—</span>' ?></span></div>
+                                <?php
+                                /* Section and Age Group are the SAME axis (age decides the
+                                   section), so they belong in one cell — but the cell must be
+                                   labelled by the canonical section name, never by the raw
+                                   stored code ('7_13') and never by the word "section" alone
+                                   when the member is unassigned. */
+                                $mmSecName = \App\Services\MemberCategory::canonicalizeSection(
+                                    $m['current_section'] ?? '', $m['age_group'] ?? ''
+                                );
+                                $mmAgeRange = \App\Services\MemberCategory::ageRangeLabel($m['age_group'] ?? '');
+                                ?>
                                 <div class="mm-info"><span class="mm-info-label">Section / Age Group</span>
                                     <span class="mm-info-value">
-                                        <?php if (!empty($m['current_section'])) echo e($m['current_section']);
-                                              elseif (!empty($m['age_group'])) echo e($m['age_group']);
-                                              else echo '<span class="mm-info-value muted">—</span>'; ?>
-                                        <?php if (!empty($m['age_group']) && trim((string)$m['age_group']) !== trim((string)($m['current_section'] ?? ''))): ?>
-                                            <span class="sub">Age group: <?= e($m['age_group']) ?></span>
+                                        <?php if ($mmSecName !== '' && $mmSecName !== '—'): ?>
+                                            <?= e($mmSecName) ?>
+                                        <?php else: ?>
+                                            <span class="mm-info-value muted">Unassigned</span>
+                                        <?php endif; ?>
+                                        <?php if ($mmAgeRange !== null): ?>
+                                            <span class="sub">Ages <?= e($mmAgeRange) ?></span>
                                         <?php endif; ?>
                                     </span>
                                 </div>
@@ -1349,7 +1362,8 @@ $mmRoles = [
                             <a class="mm-fam-btn" style="justify-content:center;padding:10px;color:#6d28d9;background:rgba(124,58,237,.1);border-color:rgba(124,58,237,.2);" href="/admin/dashboard.php?section=family&guardian=<?= (int)$g0['id'] ?>" onclick="return window.MemberNav ? MemberNav.manageFamily(<?= (int)$g0['id'] ?>) : true;"><i class="fas fa-people-roof"></i> Manage Family</a>
                             <?php endif; ?>
                             <?php if (in_array((string)($_SESSION['admin_role'] ?? ''), ['super_admin','school_admin','hr_dept','info_dept'], true)): ?>
-                            <button type="button" class="mm-fam-btn" style="justify-content:center;padding:10px;color:#7f1d1d;background:rgba(220,38,38,.08);border-color:rgba(220,38,38,.2);" onclick="if(confirm('Archive this member? They will move to Old Members Archive.')){archiveMember(<?= (int)$m['id'] ?>, <?= json_encode($fullName) ?>);}"><i class="fas fa-box-archive"></i> Archive Member</button>
+                            <button type="button" class="mm-fam-btn mm-archive-btn" aria-describedby="mmArchiveWarn" data-archive-id="<?= (int)$m['id'] ?>" data-archive-name="<?= e($fullName) ?>" style="justify-content:center;padding:10px;color:#7f1d1d;background:rgba(220,38,38,.08);border-color:rgba(220,38,38,.2);"><i class="fas fa-box-archive"></i> Archive Member</button>
+                            <div id="mmArchiveWarn" class="text-[11px] text-red-700 mt-1">Archiving moves this member to the Old Members Archive and takes them out of the active list.</div>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -1419,11 +1433,34 @@ $mmRoles = [
                                 </div>
                                 <div class="mm-row">
                                     <div class="mm-form-group">
-                                        <label class="mm-label">Current Section <span class="hint">Class / age group assignment</span></label>
-                                        <input type="text" name="current_section" value="<?= e($m['current_section'] ?? '') ?>" class="mm-input" placeholder="e.g. Grade 5, Youth…" autocomplete="off">
+                                        <label class="mm-label">Current Section (መዝሙር / age group) <span class="hint">Children · Intermediate · Youth — not a school grade</span></label>
+                                        <?php
+                                        // Preserve a legacy non-canonical value (e.g. an old
+                                        // "Grade 5") as its own option. Without this, a no-op
+                                        // save would silently blank the field — the same
+                                        // no-op-write defect the age field has.
+                                        $mmScStored  = trim((string)($m['current_section'] ?? ''));
+                                        $mmScCurrent = \App\Services\MemberCategory::canonicalizeSection($mmScStored, $m['age_group'] ?? '');
+                                        $mmScUnknown = $mmScStored !== ''
+                                            && \App\Services\MemberCategory::normalizeSectionAm($mmScStored) === null;
+                                        ?>
+                                        <select name="current_section" class="mm-input">
+                                            <option value="" <?= sel($mmScStored, '') ?>>— No section —</option>
+                                            <?php if ($mmScUnknown): ?>
+                                            <option value="<?= e($mmScStored) ?>" selected><?= e($mmScStored) ?> (not a Mezmur section — please correct)</option>
+                                            <?php endif; ?>
+                                            <?php foreach (\App\Services\MemberCategory::sections() as $mmScCode => $mmSc): ?>
+                                            <option value="<?= e($mmSc['am']) ?>" <?= sel($mmScCurrent, $mmSc['am']) ?>><?= e($mmSc['am']) ?> (<?= e($mmSc['letter']) ?> · <?= e($mmSc['ages']) ?>)</option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <?php if ($mmScUnknown): ?>
+                                        <div class="mm-hint" style="color:#b45309;font-size:.72rem;margin-top:4px;">
+                                            <i class="fa-solid fa-triangle-exclamation"></i> This member holds a class/grade value, not a section. Choose the correct age group above.
+                                        </div>
+                                        <?php endif; ?>
                                     </div>
                                     <div class="mm-form-group">
-                                        <label class="mm-label">Age Group <span class="hint">(if different from section)</span></label>
+                                        <label class="mm-label">Age Group <span class="hint">(derived from section; only for legacy records)</span></label>
                                         <select name="age_group" class="mm-input">
                                             <option value="">— Same as section —</option>
                                             <?php foreach (\App\Services\MemberCategory::sections() as $hrCode => $hrSec): ?>
@@ -1713,9 +1750,42 @@ $mmRoles = [
     if (typeof window.openDocFullscreen !== 'function') {
         window.openDocFullscreen = function(url){ if (url) window.open(url,'_blank','noopener'); };
     }
+    /* Archiving is irreversible from this screen, so the visible buttons take
+       two clicks and the consequence is stated on the page (mmArchiveWarn)
+       instead of in a native confirmation, which the console bans. This
+       function is only the transport; the permission check is server-side. */
     if (typeof window.archiveMember !== 'function') {
-        window.archiveMember = function(){ alert('Archive action is available inside the dashboard.'); };
+        window.archiveMember = function(id, name){
+            if (!id) { return; }
+            var f = document.createElement('form');
+            f.method = 'POST';
+            f.action = '/admin/api_members.php';
+            function hid(n, v) { var i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; f.appendChild(i); }
+            hid('action', 'archive_member');
+            hid('member_id', String(id));
+            var csrf = document.querySelector('meta[name="csrf-token"]');
+            hid('csrf_token', csrf ? csrf.content : '');
+            document.body.appendChild(f);
+            f.submit();
+        };
     }
+    /* Two-click arm for the visible per-member buttons. */
+    document.querySelectorAll('.mm-archive-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            if (btn.getAttribute('data-armed') === '1') {
+                clearTimeout(btn._dt);
+                window.archiveMember(btn.getAttribute('data-archive-id'), btn.getAttribute('data-archive-name'));
+                return;
+            }
+            btn.setAttribute('data-armed', '1');
+            var orig = btn.innerHTML;
+            btn.innerHTML = '<i class="fas fa-triangle-exclamation"></i> Click again to archive';
+            btn._dt = setTimeout(function () {
+                btn.setAttribute('data-armed', '');
+                btn.innerHTML = orig;
+            }, 6000);
+        });
+    });
     window.switchManageTab('preview');
 })();
 </script>

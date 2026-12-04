@@ -341,7 +341,7 @@ main{padding:0!important;background:#fff!important;color:#1a0a0a!important}
     body.page-edu #classBody td:nth-child(2)::before { display: none; }
     body.page-edu #classBody td:nth-child(3)::before { content: 'Name (English)'; }
     body.page-edu #classBody td:nth-child(4)::before { content: 'Code'; }
-    body.page-edu #classBody td:nth-child(5)::before { content: 'Section / Age'; }
+    body.page-edu #classBody td:nth-child(5)::before { content: 'Age Group'; }
     body.page-edu #classBody td:nth-child(6)::before { content: 'Students'; }
     body.page-edu #classBody td:nth-child(7)::before { content: 'Status'; }
     /* Subjects (5 cols, PHP-rendered) */
@@ -616,7 +616,7 @@ renderSidebarUserCard($userName, 'Education Dept', $todayFormatted, $initials, '
 <!-- ═══ CLASSES ═══ -->
 <div id="sec-classes" class="sec">
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem"><div><h2 style="font-size:1.2rem;font-weight:700;color:#1e293b"><i class="fa-solid fa-school" style="color:#0ea5e9"></i> Classes</h2><p style="font-size:.75rem;color:#64748b" class="amharic">ክፍሎች አስተዳደር</p></div><button class="btn btn-p" onclick="openClassModal()"><i class="fa-solid fa-plus"></i> Add Class</button></div>
-<div class="crd"><div class="tw"><table class="dt"><thead><tr><th>Order</th><th>Name (Amharic)</th><th>Name (English)</th><th>Code</th><th>Section / Age</th><th>Students</th><th>Status</th><th>Actions</th></tr></thead><tbody id="classBody"></tbody></table></div></div>
+<div class="crd"><div class="tw"><table class="dt"><thead><tr><th>Order</th><th>Name (Amharic)</th><th>Name (English)</th><th>Code</th><th>Age Group</th><th>Students</th><th>Status</th><th>Actions</th></tr></thead><tbody id="classBody"></tbody></table></div></div>
 </div>
 
 <!-- ═══ SUBJECTS ═══ -->
@@ -1281,7 +1281,7 @@ renderProfileTabSection('sec-profile', 'sec');
 <div><label class="lbl">Full Name *</label><input id="teacherFullName" class="inp" required></div>
 <div><label class="lbl">Username *</label><input id="teacherUsername" class="inp" required></div>
 <div><label class="lbl">Email</label><input id="teacherEmail" type="email" class="inp"></div>
-<div><label class="lbl" id="teacherPasswordLabel">Password *</label><input id="teacherPassword" type="password" class="inp" minlength="12" maxlength="72" autocomplete="new-password">
+<div><label class="lbl" id="teacherPasswordLabel">Password *</label><input id="teacherPassword" type="password" class="inp" minlength="6" maxlength="72" autocomplete="new-password">
 <div id="teacherPasswordHint" style="font-size:.65rem;color:#94a3b8;margin-top:.25rem">They will sign in with this password.</div></div>
 </div>
 <div style="margin-top:1.15rem;padding-top:1rem;border-top:1px solid #f1f5f9">
@@ -1338,7 +1338,7 @@ renderProfileTabSection('sec-profile', 'sec');
 <?php /* P71: ONE select — section IS the age group (App\Services\MemberCategory).
          Value = the stored age_group code; the section name is derived
          server-side in api_education save_class. */ ?>
-<div style="grid-column:1/-1"><label class="lbl">Section / Age Group</label><select id="classAge" class="inp"><option value="">—</option><?php foreach (\App\Services\MemberCategory::sections() as $eduCode => $eduSec): ?><option value="<?= $eduCode ?>"><?= e($eduSec['am']) ?> · <?= e($eduSec['ages']) ?> (<?= e($eduSec['en']) ?>)</option><?php endforeach; ?></select></div>
+<div style="grid-column:1/-1"><label class="lbl">Age Group</label><select id="classAge" class="inp"><option value="">—</option><?php foreach (\App\Services\MemberCategory::sections() as $eduCode => $eduSec): ?><option value="<?= $eduCode ?>"><?= e($eduSec['am']) ?> · <?= e($eduSec['ages']) ?> (<?= e($eduSec['en']) ?>)</option><?php endforeach; ?></select></div>
 </div>
 <div style="margin-top:.75rem"><label class="lbl">Description</label><textarea id="classDesc" class="inp" rows="2"></textarea></div>
 <div style="display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem"><button class="btn btn-o" onclick="closeModal('classModal')">Cancel</button><button class="btn btn-p" onclick="saveClass()"><i class="fa-solid fa-save"></i> Save</button></div>
@@ -1972,7 +1972,7 @@ function resetTeacherForm(){
 }
 function setPasswordMode(isCreate){
     document.getElementById('teacherPasswordLabel').textContent=isCreate?'Password *':'Password';
-    document.getElementById('teacherPasswordHint').textContent=isCreate?'Use at least 12 characters.':'Leave blank to keep the current password; new passwords need at least 12 characters.';
+    document.getElementById('teacherPasswordHint').textContent=isCreate?'Use at least 6 characters.':'Leave blank to keep the current password; new passwords need at least 6 characters.';
     document.getElementById('teacherPassword').required=!!isCreate;
 }
 function pickTeacherMember(id,name,code){
@@ -2051,8 +2051,8 @@ async function saveTeacher(){
     const pw=document.getElementById('teacherPassword').value;
     if(!name){setFormAlert('teacherFormAlert','Please enter the teacher full name.','err');markField('teacherFullName',true);document.getElementById('teacherFullName').focus();return;}
     if(!user){setFormAlert('teacherFormAlert','Please choose a username for login.','err');markField('teacherUsername',true);document.getElementById('teacherUsername').focus();return;}
-    if(!currentTeacherId&&pw.length<12){setFormAlert('teacherFormAlert','Set a password of at least 12 characters so they can log in.','err');markField('teacherPassword',true);document.getElementById('teacherPassword').focus();return;}
-    if(currentTeacherId&&pw&&pw.length<12){setFormAlert('teacherFormAlert','New password must be at least 12 characters, or leave it blank to keep the current one.','err');markField('teacherPassword',true);document.getElementById('teacherPassword').focus();return;}
+    if(!currentTeacherId&&pw.length<6){setFormAlert('teacherFormAlert','Set a password of at least 6 characters so they can log in.','err');markField('teacherPassword',true);document.getElementById('teacherPassword').focus();return;}
+    if(currentTeacherId&&pw&&pw.length<6){setFormAlert('teacherFormAlert','New password must be at least 6 characters, or leave it blank to keep the current one.','err');markField('teacherPassword',true);document.getElementById('teacherPassword').focus();return;}
     if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){setFormAlert('teacherFormAlert','That email does not look right.','err');markField('teacherEmail',true);document.getElementById('teacherEmail').focus();return;}
     const incomplete=asgRows.some(r=>(r.class_id&&!r.subject_id)||(!r.class_id&&r.subject_id));
     if(incomplete){setFormAlert('teacherFormAlert','Each teaching row needs both a class and a subject. Finish the row or remove it.','err');return;}

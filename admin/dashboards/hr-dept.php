@@ -60,7 +60,6 @@ function db_fetch_all_assoc(mysqli $conn, string $sql, array $params = []): arra
 // ------------------------------------------------------------
 // Live data: members, stats, recent
 // ------------------------------------------------------------
-$membersList = [];
 $recentMembers = [];
 $genderCounts = ['male' => 0, 'female' => 0];
 $sectionCounts = [
@@ -84,44 +83,10 @@ $memberTypeHonor   = 0;
 $atRiskStudents = 0; // placeholder: define logic later
 
 if (isset($conn)) {
-    // Pull latest 400 members for table (paginate if needed)
-    $membersList = db_fetch_all_assoc(
-        $conn,
-        "SELECT 
-            id,
-            member_code,
-            registration_type,
-            member_type,
-            membership_tier,
-            archive_type,
-            status,
-            age_group,
-            current_section,
-            student_name,
-            father_name,
-            grandfather_name,
-            baptismal_name,
-            gender,
-            phone_number,
-            alt_phone_number,
-            guardian_name,
-            guardian_phone1,
-            guardian_phone2,
-            city,
-            sub_city,
-            woreda,
-            mender,
-            block_number,
-            house_number,
-            work_profession,
-            education_level,
-            registered_at,
-            created_at
-         FROM members
-         WHERE status != 'archived'
-         ORDER BY id DESC
-         LIMIT 50"
-    );
+    // The members table is fetched on demand by all-members.js through
+    // /admin/api_list_members.php (PaginatedList: page size, Load more,
+    // Previous/Next). Never embed a roster in the dashboard response — a
+    // LIMIT here is what made the page look like a truncated list.
 
     // Recent 10
     $recentMembers = db_fetch_all_assoc(
@@ -706,6 +671,14 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
                     <i class="fa-solid fa-users text-sm"></i>
                 </span>
                 <span class="font-semibold">All Members</span>
+            </a>
+
+            <a href="#" data-section="sections"
+               class="mobile-touch-target flex items-center gap-3 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 transition">
+                <span class="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
+                    <i class="fa-solid fa-layer-group text-sm"></i>
+                </span>
+                <span class="font-semibold">Sections</span>
             </a>
 
             <a href="#" data-section="family"
@@ -2360,6 +2333,7 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
 <script src="/admin/js/paginated-list.js?v=20261022p"></script>
 <script>window.WBWS_SECTIONS=<?= json_encode(array_map(static function($sec){return $sec['am'].' ('.$sec['letter'].')';}, \App\Services\MemberCategory::sections()), JSON_UNESCAPED_UNICODE) ?>;</script>
         <script src="/admin/js/all-members.js?v=20261022p" defer></script>
+<script src="/admin/js/section_roster.js?v=<?= SSMS_ASSET_VER ?>" defer></script>
 <script src="/admin/js/manage-members.js" defer></script>
 <script src="/admin/js/guardian_picker.js?v=<?= SSMS_ASSET_VER ?>"></script>
 <script src="/admin/js/member_nav.js?v=<?= SSMS_ASSET_VER ?>"></script>
@@ -2466,6 +2440,20 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
     </div>
 </section>
 <!-- ID CARD SECTION END -->
+
+
+            <!-- ════════════════════════════════════════════════════════
+                 SECTIONS — the shared section roster.
+                 The sections are the Sunday school's GLOBAL age buckets
+                 (ህጻናት / ማዕከላዊያን / ወጣቶች), not a per-department grouping: a
+                 member moved here is in that section everywhere, and the
+                 Mezmur and Information dashboards see the same change.
+                 Renderer: admin/js/section_roster.js (FKSSSectionRoster),
+                 endpoint: admin/api_section_roster.php.
+            ════════════════════════════════════════════════════════ -->
+            <section id="section-sections" class="content-section">
+                <div id="fkssSectionRosterHost"></div>
+            </section>
 
             <!-- GROUPS -->
             <section id="section-groups" class="content-section">
@@ -2903,6 +2891,11 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
                     <i class="fa-solid fa-layer-group text-base mb-0.5"></i>
                     <span class="text-[10px] whitespace-nowrap">Groups</span>
                 </button>
+                <button data-section="sections"
+                        class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
+                    <i class="fa-solid fa-users-gear text-base mb-0.5"></i>
+                    <span class="text-[10px] whitespace-nowrap">Sections</span>
+                </button>
                 <button data-section="reports"
                         class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
                     <i class="fa-solid fa-file-lines text-base mb-0.5"></i>
@@ -2988,6 +2981,12 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
         document.querySelectorAll('.content-section').forEach(sec => sec.classList.remove('active'));
         const target = document.getElementById('section-' + name);
         if (target) target.classList.add('active');
+        // The members table is client-rendered by all-members.js
+        // (PaginatedList). Nothing loaded it on navigation, so the table sat
+        // empty and the page implied a static "latest N" list instead.
+        if (name === 'members' && typeof window.loadAllMembers === 'function') {
+            window.loadAllMembers();
+        }
         if (name === 'manage' && typeof window.loadManageMembers === 'function') {
             window.loadManageMembers();
         }
@@ -3000,6 +2999,14 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
         if (name === 'reports') {
             try { HrReports.init(); } catch (e) { console.error(e); }
             try { if (window.AttendanceHub) AttendanceHub.init(); } catch (e) { console.error(e); }
+        }
+        if (name === 'sections' && window.FKSSSectionRoster) {
+            // Shared section roster — mounted lazily on first open.
+            window.FKSSSectionRoster.mount({
+                host: '#fkssSectionRosterHost',
+                dept: 'hr',
+                autoLoad: true
+            });
         }
         if (name === 'profile' && typeof window.loadTabProfile === 'function') {
             window.loadTabProfile();

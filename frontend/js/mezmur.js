@@ -101,6 +101,20 @@
         if (window.DangerConfirm && window.DangerConfirm.ask) {
             var o = opts || { tier: 'low', title: body, confirmLabel: 'Continue' };
             if (!o.title) o.title = body;
+            // HIGH/MEDIUM are three-step, and step 2 draws its body from
+            // `consequences` and keeps its button disabled until that is an
+            // array. A caller that passes only prose would strand the user on
+            // "Checking what will be affected…” with no way forward, so fall
+            // back to the sentence we already have.
+            if (o.tier && o.tier !== 'low') {
+                var hasList = Array.isArray(o.consequences) || typeof o.consequences === 'function';
+                if (!hasList) {
+                    o.consequences = [o.summary || body];
+                }
+                if (!Array.isArray(o.fallbackConsequences)) {
+                    o.fallbackConsequences = [o.summary || body];
+                }
+            }
             window.DangerConfirm.ask(o).then(function (r) { if (r && onYes) onYes(r); });
             return;
         }
@@ -833,7 +847,7 @@
     // ══════════════════════════════════════════════════════════
     // LAZY TAB LOADING — data fetches on first tab activation
     // ══════════════════════════════════════════════════════════
-    var tabLoaded = { overview: false, library: false, attendance: false, analytics: false, takers: false };
+    var tabLoaded = { overview: false, library: false, attendance: false, analytics: false, takers: false, roster: false };
 
     function loadTab(name) {
         if (name === 'overview' && !tabLoaded.overview) {
@@ -857,6 +871,26 @@
         } else if (name === 'takers' && !tabLoaded.takers) {
             tabLoaded.takers = true;
             loadTakers();
+        } else if (name === 'roster') {
+            // The section roster is the SHARED component (admin/js/
+            // section_roster.js), not a Mezmur-private engine: the same
+            // sections are managed from the HR and Information
+            // dashboards, over the same rows. mount() is idempotent, so
+            // re-entering the tab reuses the live instance.
+            tabLoaded.roster = true;
+            if (typeof window.FKSSRosterReady === 'function') {
+                window.FKSSRosterReady({
+                    host: '#fkssSectionRosterHost',
+                    dept: 'mezmur',
+                    autoLoad: true
+                });
+            } else if (window.FKSSSectionRoster) {
+                window.FKSSSectionRoster.mount({
+                    host: '#fkssSectionRosterHost',
+                    dept: 'mezmur',
+                    autoLoad: true
+                });
+            }
         }
     }
 
@@ -3265,7 +3299,7 @@
     function createTaker() {
         var name = $('mzTkName').value.trim(), user = $('mzTkUser').value.trim(), pass = $('mzTkPass').value;
         if (!name || !user || !pass) { showError($('mzTkError'), 'All fields are required.'); return; }
-        if (pass.length < 12) { showError($('mzTkError'), 'Password must be at least 12 characters.'); return; }
+        if (pass.length < 6) { showError($('mzTkError'), 'Password must be at least 6 characters.'); return; }
         var btn = $('mzTkSaveBtn');
         btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Creating…';
         // Governed department-taker endpoint: the server re-checks
@@ -3628,7 +3662,24 @@
     });
 
     // Public API (inline onclick handlers in the shell)
+    // ══════════════════════════════════════════════════════════
+    // SECTION ROSTER — now a SHARED component
+    // ══════════════════════════════════════════════════════════
+    // The roster used to live here as a Mezmur-private engine. The
+    // sections it manages are the Sunday school's global age buckets
+    // (ህጻናት / ማዕከላዊያን / ወጣቶች), and the HR and Information dashboards
+    // must manage the same members, so the feature moved to
+    // admin/js/section_roster.js (FKSSSectionRoster) behind
+    // admin/api_section_roster.php — one roster, three dashboards,
+    // one implementation. This file no longer owns it: leaving a
+    // second copy here is exactly the drift the shared component
+    // exists to prevent. The tab mounts it via FKSSRosterReady()
+    // in loadTab().
+
     window.Mezmur = {
+        // The section roster is no longer exposed here: it is the shared
+        // FKSSSectionRoster component (admin/js/section_roster.js), used
+        // by the Mezmur, HR and Information dashboards alike.
         // overview
         loadOverview: loadOverview,
         migrateSchema: migrateSchema, reloadTakers: loadTakers, libReload: loadList,
