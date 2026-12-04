@@ -21,7 +21,7 @@ require_once __DIR__ . '/../../config.php';
 
 $pageTitle  = 'Mezmur Department';
 $pageScript = 'mezmur';
-$pageScripts = ['mezmur_player'];
+$pageScripts = ['mezmur_player', 'section_roster_loader'];
 $bodyClass  = 'page-mezmur';
 
 // Only mezmur staff and admins may open the mezmur dashboard.
@@ -51,6 +51,7 @@ ob_start();
                 <li><button class="school-nav-link" data-section="library"><i class="fa-solid fa-book-open"></i> Hymn Library</button></li>
                 <li><button class="school-nav-link" data-section="catalog"><i class="fa-solid fa-tags"></i> Catalog</button></li>
                 <li><button class="school-nav-link" data-section="attendance"><i class="fa-solid fa-inbox"></i> Submissions</button></li>
+                <li><button class="school-nav-link" data-section="roster"><i class="fa-solid fa-users-gear"></i> Section Roster</button></li>
                 <li><button class="school-nav-link" data-section="analytics"><i class="fa-solid fa-chart-column"></i> Analytics</button></li>
                 <li><button class="school-nav-link" data-section="takers"><i class="fa-solid fa-user-shield"></i> Attendance Takers</button></li>
                 <li><button class="school-nav-link" data-comm-open="inbox"><i class="fa-solid fa-comments"></i> Communication</button></li>
@@ -459,6 +460,29 @@ ob_start();
             </section>
 
             <!-- ═══ ANALYTICS SECTION ═══ -->
+            <!-- ════════════════════════════════════════════════════════
+                 SECTION ROSTER — the SHARED roster, not a Mezmur copy.
+                 The sections are the Sunday school's global age buckets
+                 (ህጻናት / ማዕከላዊያን / ወጣቶች), so this board and the HR and
+                 Information dashboards' boards are the same feature over
+                 the same rows. A move made here is visible there instantly.
+
+                 Renderer: admin/js/section_roster.js (FKSSSectionRoster)
+                 Endpoint: admin/api_section_roster.php?dept=mezmur
+            ════════════════════════════════════════════════════════ -->
+            <section id="section-roster" class="school-section" data-section="roster">
+                <div class="page-head">
+                    <div>
+                        <h2><i class="fa-solid fa-users-gear"></i> Section Roster</h2>
+                        <div class="page-head-sub">
+                            Pick members, then move them to another section — or unassign them.
+                            Changes are audited. The same roster is used by HR and Information.
+                        </div>
+                    </div>
+                </div>
+                <div id="fkssSectionRosterHost"></div>
+            </section>
+
             <section id="section-analytics" class="school-section" data-section="analytics">
 
                 <div class="page-head">
@@ -860,8 +884,8 @@ ob_start();
             <input id="mzTkUser" class="school-input" maxlength="50" autocomplete="off">
         </div>
         <div class="school-form-group">
-            <label class="school-label" for="mzTkPass">Password * <span class="text-dim">(12+ characters)</span></label>
-            <input id="mzTkPass" class="school-input" type="password" minlength="12" maxlength="72" autocomplete="new-password">
+            <label class="school-label" for="mzTkPass">Password * <span class="text-dim">(6+ characters)</span></label>
+            <input id="mzTkPass" class="school-input" type="password" minlength="6" maxlength="72" autocomplete="new-password">
         </div>
         <div class="school-error-msg is-hidden" id="mzTkError" role="alert"></div>
         <button class="btn-primary btn-block" id="mzTkSaveBtn" onclick="Mezmur.createTaker()"><i class="fa-solid fa-save"></i> Create Account</button>
@@ -987,6 +1011,7 @@ ob_start();
         <button class="school-bottom-nav-btn" data-section="attendance" aria-label="Attendance"><i class="fa-solid fa-calendar-check"></i><span>Attend</span></button>
         <button class="school-bottom-nav-btn" data-section="analytics" aria-label="Analytics"><i class="fa-solid fa-chart-column"></i><span>Analyze</span></button>
         <button class="school-bottom-nav-btn" data-section="takers" aria-label="Attendance takers"><i class="fa-solid fa-user-shield"></i><span>Takers</span></button>
+        <button class="school-bottom-nav-btn" data-section="roster" aria-label="Section roster"><i class="fa-solid fa-users-gear"></i><span>Roster</span></button>
         <a class="school-bottom-account-link" href="<?= e(ssms_app_url('admin/account.php')) ?>" aria-label="My profile"><i class="fa-solid fa-user"></i><span>Profile</span></a>
     </div>
 </nav>

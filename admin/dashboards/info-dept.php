@@ -60,7 +60,6 @@ function db_fetch_all_assoc(mysqli $conn, string $sql, array $params = []): arra
 // ------------------------------------------------------------
 // Live data: members, stats, recent
 // ------------------------------------------------------------
-$membersList = [];
 $recentMembers = [];
 $genderCounts = ['male' => 0, 'female' => 0];
 $sectionCounts = [
@@ -515,6 +514,14 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
                 <span class="font-semibold">Manage Members</span>
             </button>
 
+            <a href="#" data-section="sections"
+               class="mobile-touch-target flex items-center gap-3 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 transition">
+                <span class="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
+                    <i class="fa-solid fa-layer-group text-sm"></i>
+                </span>
+                <span class="font-semibold">Sections</span>
+            </a>
+
             <button data-section="archive"
                     class="mobile-touch-target flex items-center gap-3 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 transition">
                 <span class="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
@@ -957,7 +964,7 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
  ሁሉም አባላት (All Members)
                             </h2>
                             <p class="text-xs text-slate-500">
-                                Showing latest <?php echo count($membersList); ?> members. Use search and filters to narrow down.
+                                Every member, paged. Use search and filters to narrow down.
                             </p>
                         </div>
 
@@ -1034,7 +1041,7 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
                             </table>
                         </div>
                         <div class="px-3 py-2 border-t border-slate-100 text-[10px] text-slate-400 flex items-center justify-between">
-                            <span>Showing latest <?php echo count($membersList); ?> records</span>
+                            <span>Showing every matching member — use Load more or the page controls below.</span>
                             <span id="membersVisibleCount"></span>
                         </div>
                     </div>
@@ -1861,6 +1868,7 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
 <script src="/admin/js/paginated-list.js?v=20261022p"></script>
 <script>window.WBWS_SECTIONS=<?= json_encode(array_map(static function($sec){return $sec['am'].' ('.$sec['letter'].')';}, \App\Services\MemberCategory::sections()), JSON_UNESCAPED_UNICODE) ?>;</script>
         <script src="/admin/js/all-members.js?v=20261022p" defer></script>
+<script src="/admin/js/section_roster.js?v=<?= SSMS_ASSET_VER ?>" defer></script>
 <script src="/admin/js/manage-members.js" defer></script>
 <script src="/frontend/js/member-picker.js?v=20261022p" defer></script>
 <script src="/admin/js/archive-members.js" defer></script>
@@ -1910,6 +1918,20 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
             </section>
 
 
+
+
+            <!-- ════════════════════════════════════════════════════════
+                 SECTIONS — the shared section roster.
+                 The sections are the Sunday school's GLOBAL age buckets
+                 (ህጻናት / ማዕከላዊያን / ወጣቶች), not a per-department grouping: a
+                 member moved here is in that section everywhere, and the
+                 Mezmur and Information dashboards see the same change.
+                 Renderer: admin/js/section_roster.js (FKSSSectionRoster),
+                 endpoint: admin/api_section_roster.php.
+            ════════════════════════════════════════════════════════ -->
+            <section id="section-sections" class="content-section">
+                <div id="fkssSectionRosterHost"></div>
+            </section>
 
             <!-- GROUPS -->
             <section id="section-groups" class="content-section">
@@ -2491,6 +2513,11 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
                     <i class="fa-solid fa-layer-group text-base mb-0.5"></i>
                     <span class="text-[10px] whitespace-nowrap">Groups</span>
                 </button>
+                <button data-section="sections"
+                        class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
+                    <i class="fa-solid fa-users-gear text-base mb-0.5"></i>
+                    <span class="text-[10px] whitespace-nowrap">Sections</span>
+                </button>
                 <button data-section="attendance"
                         class="flex flex-col items-center min-w-[64px] px-2 py-1.5 rounded-xl mobile-touch-target opacity-80">
                     <i class="fa-solid fa-clipboard-check text-base mb-0.5"></i>
@@ -2597,6 +2624,10 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
         document.querySelectorAll('.content-section').forEach(sec => sec.classList.remove('active'));
         const target = document.getElementById('section-' + name);
         if (target) target.classList.add('active');
+        // Client-rendered members table (all-members.js + PaginatedList).
+        if (name === 'members' && typeof window.loadAllMembers === 'function') {
+            window.loadAllMembers();
+        }
         if (name === 'manage') {
             if (typeof loadManageMembers === 'function') loadManageMembers();
         }
@@ -2604,6 +2635,14 @@ $nextMemberCode = isset($conn) ? generate_next_member_code($conn) : '0001';
             if (window.AttendanceHub && typeof window.AttendanceHub.init === 'function') {
                 window.AttendanceHub.init();
             }
+        }
+        if (name === 'sections' && window.FKSSSectionRoster) {
+            // Shared section roster — mounted lazily on first open.
+            window.FKSSSectionRoster.mount({
+                host: '#fkssSectionRosterHost',
+                dept: 'info',
+                autoLoad: true
+            });
         }
         if (name === 'profile' && typeof window.loadTabProfile === 'function') {
             window.loadTabProfile();
