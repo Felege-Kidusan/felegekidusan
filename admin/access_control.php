@@ -229,6 +229,8 @@ if (!defined('ACCESS_CONTROL_LOADED')) {
 
             // ---- Branding / settings / health ----
             'api_branding.php'  => ['super_admin', 'school_admin'],
+            // ---- ID Card Designs v2 artwork hub (branding page): SUPER & SCHOOL ADMIN ----
+            'api_id_card_designs.php' => ['super_admin', 'school_admin'],
             // NOTE: api_settings.php is intentionally NOT role-restricted here.
             // Every logged-in user reads it for their own profile and shared
             // settings (e.g. calendar mode); it checks the role itself for the
