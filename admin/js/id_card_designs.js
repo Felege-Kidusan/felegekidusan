@@ -92,7 +92,7 @@
                 S.defaults = d.default_fields || { front: {}, back: {} };
                 renderBanner(); renderGrid();
                 if (S.cur) {
-                    var fresh = S.designs.filter(function (x) { return x.id === S.cur.id; })[0];
+                    var fresh = S.designs.filter(function (x) { return String(x.id) === String(S.cur.id); })[0];
                     if (fresh) { S.cur = fresh; }
                 }
                 return d;
@@ -320,7 +320,7 @@
                 toast(d.message || 'Artwork uploaded.', true);
                 if (d.readiness) { S.readiness = d.readiness; renderBanner(); }
                 return refresh().then(function () {
-                    var fresh = S.designs.filter(function (x) { return x.id === S.cur.id; })[0];
+                    var fresh = S.designs.filter(function (x) { return String(x.id) === String(S.cur.id); })[0];
                     if (fresh) { S.cur = fresh; }
                     renderUpThumbs(); renderGrid();
                 });
@@ -356,7 +356,7 @@
                         if (d.readiness) { S.readiness = d.readiness; renderBanner(); }
                         return refresh();
                     }).then(function () {
-                        var fresh = S.designs.filter(function (x) { return x.id === S.cur.id; })[0];
+                        var fresh = S.designs.filter(function (x) { return String(x.id) === String(S.cur.id); })[0];
                         if (fresh) { S.cur = fresh; }
                         renderUpThumbs(); renderGrid();
                     });
@@ -693,7 +693,7 @@
                 toast(d.message || 'Position mapping saved.', true);
                 return refresh();
             }).then(function () {
-                var fresh = S.designs.filter(function (x) { return x.id === S.cur.id; })[0];
+                var fresh = S.designs.filter(function (x) { return String(x.id) === String(S.cur.id); })[0];
                 if (fresh) { S.cur = fresh; }
             });
         });
@@ -724,8 +724,8 @@
             var btn = e.target.closest('button[data-act]');
             if (!btn) { return; }
             var card = e.target.closest('.idc-d-card');
-            var id = parseInt(card.getAttribute('data-id'), 10);
-            var d = S.designs.filter(function (x) { return x.id === id; })[0];
+            var id = String(card.getAttribute('data-id'));
+            var d = S.designs.filter(function (x) { return String(x.id) === id; })[0];
             if (!d) { return; }
             var act = btn.getAttribute('data-act');
             if (act === 'edit') { openEditor(d); return; }

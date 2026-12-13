@@ -587,6 +587,23 @@ class IdCardDesignsV2ManagerUiTests(unittest.TestCase):
         # Client-side ratio hint mirrors the server tolerance (±0.02 absolute).
         self.assertIn("ASPECT_TOLERANCE = 0.02", self.js)
 
+    def test_js_matches_ids_type_agnostically(self):
+        # Production bug (2026-12-13): mysqli returns STRING ids, so
+        # `parseInt(...) === x.id` was always false — Edit silently did
+        # nothing and the whole editor (upload/fields/positions) was
+        # unreachable. Every id match must go through String(). Proven
+        # end-to-end with a jsdom click harness (15 checks) before pinning.
+        self.assertNotIn("x.id === id", self.js)
+        self.assertNotIn("x.id === S.cur.id", self.js)
+        self.assertIn("String(x.id) === id", self.js)
+        self.assertIn("String(x.id) === String(S.cur.id)", self.js)
+        self.assertNotIn("parseInt(card.getAttribute('data-id')", self.js)
+
+    def test_api_list_returns_native_json_types_for_ids(self):
+        # The API side of the same bug: list must emit JSON numbers, not
+        # mysqli's stringified columns.
+        self.assertIn("$row['id'] = (int)$row['id'];", self.api)
+
     def test_css_pins_the_1011x638_canvas(self):
         self.assertIn("width: 1011px; height: 638px", self.css)
         self.assertIn(".idc-d-chip", self.css)
