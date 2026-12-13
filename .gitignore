@@ -55,6 +55,12 @@ uploads/teachers/*
 admin/id_cards/assets/qr/*
 !admin/id_cards/assets/qr/.htaccess
 
+# --- ID card design v2 artwork (multi-design system) ---
+# Admin-uploaded artwork; never committed. The directory .htaccess is
+# tracked so fresh clones/provisioning always create the folder.
+admin/id_cards/assets/designs/*
+!admin/id_cards/assets/designs/.htaccess
+
 # --- Uploaded branding assets (logo, seal, signatures, ID card background) ---
 # Uploaded via Super Admin > Branding & Assets into admin/uploads/branding/
 # so custom uploads never overwrite git-tracked packaged defaults or block git pull.
