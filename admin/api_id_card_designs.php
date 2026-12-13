@@ -108,6 +108,9 @@ try {
                 throw new RuntimeException('Could not load ID card designs.');
             }
             while ($row = $result->fetch_assoc()) {
+                // Native JSON types — mysqli hands back strings, and the
+                // manager UI matches ids with strict equality.
+                $row['id'] = (int)$row['id'];
                 $row['is_active'] = (int)$row['is_active'];
                 $row['is_default'] = (int)$row['is_default'];
                 $row['front_fields'] = IdCardDesignService::fieldsFor($row, 'front');
