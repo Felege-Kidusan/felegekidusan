@@ -1168,6 +1168,21 @@ if (!in_array($activeSection, $saAllowedSections, true)) {
                     <?php endforeach; ?>
                 </div>
                 
+                <!-- ═══ ID CARD DESIGNS v2 MANAGER (multi-design system) ═══ -->
+                <div class="sec-header" style="margin-top:1.2rem">
+                    <h2 class="sec-title"><i class="fa-solid fa-layer-group"></i> ID Card Designs</h2>
+                    <p class="sec-desc">Five rule-driven designs (children / youth / young adults / honorary / leadership). Upload prefinal artwork, align the dynamic fields over it, and map leadership positions — no code changes needed. Card printing is blocked until every active design has front artwork.</p>
+                </div>
+                <link rel="stylesheet" href="/admin/css/id_card_design.css?v=20261213a">
+                <div id="idcDesigns"></div>
+                <script>window.ID_DESIGNS={csrf:<?= json_encode($csrfToken) ?>};</script>
+                <script src="/admin/js/id_card_designs.js?v=20261213a"></script>
+
+                <div class="idc-d-legacy-head">
+                    <h3>Legacy design (background + sliders)</h3>
+                    <span class="pill">Legacy</span>
+                    <span class="desc">The original global card — drives the fallback card while artwork is being set up, and prints the shared back until a design has its own back artwork.</span>
+                </div>
                 <?php
                 $saDefaultCardBg = defined('ID_CARD_BACKGROUND') ? ID_CARD_BACKGROUND : '/admin/id_cards/assets/backgrounds/id_card_bg.jpg';
                 $saLiveCardBg = class_exists('\App\Services\BrandingAssetService')
@@ -1758,8 +1773,8 @@ require __DIR__ . '/../components/bottom_nav.php';
 
         // ── Boot ──
         const _origSwitch=switchSection;
-        switchSection=function(id){_origSwitch(id);if(id==='branding'){loadBranding();if(typeof bootIdDesigner==='function'&&!document.getElementById('idcFrame'))bootIdDesigner();}};
-        if(<?= json_encode($activeSection) ?>==='branding')setTimeout(function(){loadBranding();if(typeof bootIdDesigner==='function')bootIdDesigner();},150);
+        switchSection=function(id){_origSwitch(id);if(id==='branding'){loadBranding();if(typeof bootIdDesigner==='function'&&!document.getElementById('idcFrame'))bootIdDesigner();if(typeof bootIdDesigns==='function')bootIdDesigns();}};
+        if(<?= json_encode($activeSection) ?>==='branding')setTimeout(function(){loadBranding();if(typeof bootIdDesigner==='function')bootIdDesigner();if(typeof bootIdDesigns==='function')bootIdDesigns();},150);
 
         // ── Danger confirmation (admin/js/danger_confirm.js) — owner decisions 2026-10-21 ──
         function dcFail(){const d=document.createElement('div');d.setAttribute('role','alert');d.style.cssText='position:fixed;left:50%;top:1rem;transform:translateX(-50%);z-index:99999;background:#7f1d1d;color:#fff;padding:.6rem 1rem;border-radius:8px;font-size:.85rem';d.textContent='The confirmation dialog did not load. Reload the page (Ctrl+F5) and try again.';document.body.appendChild(d);setTimeout(()=>d.remove(),6000);}

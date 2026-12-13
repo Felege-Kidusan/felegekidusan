@@ -1,9 +1,10 @@
-"""ID-card multi-design update PR A — backend contract (inert until PR B).
+"""ID-card multi-design update — PR A (backend) + PR B (render + gate) contract.
 
 Plan: docs/ID_CARD_DESIGNS_V2_DESIGN.md (approved 2026-12-13).
-PR A adds the migration, service, hub API, RBAC entry and artwork
-storage rules WITHOUT touching view/generate/preview — those get the
-resolver wiring in PR B. These pins freeze that contract:
+PR A added the migration, service, hub API, RBAC entry and artwork
+storage rules. PR B adds the shared renderer, the editor preview, the
+generate/viewer hard gate (D3) and the super-admin Designs manager.
+These pins freeze that contract:
 
   MIG-01  sql/110 is unique-numbered, idempotent, non-destructive
   MIG-02  both tables exist with MEDIUMTEXT field JSON + rule ENUM + FKs
@@ -24,9 +25,21 @@ resolver wiring in PR B. These pins freeze that contract:
   AST-01  assets/designs ships the deny-everything .htaccess + gitignore
   LEG-01  legacy slider designer (D4) and the id-card-template renderer survive
   PHP-01  both new PHP files lint on PHP 8.x and sanitizeFields passes harness
+  GATE-01 generate calls assertReady before the first write; resolver-null 422
+  GATE-02 view branches renderer/legacy twice; export buttons disabled while
+          readiness.available && !ready (pre-migration never blocks)
+  REND-01 renderer keeps the id-card-template export contract + 1011×638
+  REND-02 every value escaped (htmlspecialchars / MemberCodeFormat::html)
+  REND-03 back without artwork renders the shared legacy template (D2)
+  PREV-01 preview_design is role-gated, sample-only, sanitize-checks drafts
+  UI-01   super-admin boots the manager, labels the legacy designer
+  UI-02   JS field registry is ordered-identical to the PHP FIELD_KEYS
+  UI-03   JS drives every editor action, debounced preview, CSRF, 1011/1.5846
+  DOC-01  OPERATIONS.md documents artwork spec + hard block + upload dir
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -411,6 +424,11 @@ echo $ok ? "ALL CHECKS PASSED\n" : "SOME CHECKS FAILED\n";
         for rel in (
             "admin/backend/services/IdCardDesignService.php",
             "admin/api_id_card_designs.php",
+            "admin/id_cards/id_card_design_renderer.php",
+            "admin/id_cards/preview_design.php",
+            "admin/id_cards/view_id_card.php",
+            "admin/id_cards/generate_id_card.php",
+            "admin/dashboards/super-admin.php",
         ):
             proc = self._run(["-l", rel])
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -429,6 +447,169 @@ echo $ok ? "ALL CHECKS PASSED\n" : "SOME CHECKS FAILED\n";
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("ALL CHECKS PASSED", proc.stdout)
         self.assertNotIn("FAIL:", proc.stdout)
+
+
+class IdCardDesignsV2GateTests(unittest.TestCase):
+    """GATE-01/02: hard-block wiring (decision D3)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.generate = rd("admin/id_cards/generate_id_card.php")
+        cls.view = rd("admin/id_cards/view_id_card.php")
+
+    def test_generate_gates_before_any_write(self):
+        gate = self.generate.index("IdCardDesignService::assertReady($conn);")
+        self.assertLess(gate, self.generate.index("UPDATE members SET member_code"))
+        self.assertLess(gate, self.generate.index("QRcode::png("))
+        self.assertIn("No ID card design matches this member", self.generate)
+        # The resolver-null branch runs only post-migration (pre-migration
+        # resolve() returns null too — tableExists() keeps legacy flow alive).
+        self.assertIn(
+            "IdCardDesignService::tableExists($conn) && IdCardDesignService::resolve($conn, $member) === null",
+            self.generate,
+        )
+        self.assertIn("use App\\Services\\IdCardDesignService;", self.generate)
+
+    def test_view_branches_renderer_and_legacy_twice(self):
+        # preview-wrapper AND export-container each carry the same branch.
+        self.assertEqual(self.view.count("include 'id_card_design_renderer.php';"), 2)
+        self.assertEqual(self.view.count("include 'id_card_template_layout.php';"), 2)
+        self.assertIn(
+            "$idDesignRow = \\App\\Services\\IdCardDesignService::resolve($conn, $member);",
+            self.view,
+        )
+        self.assertIn("$idDesignFront = $idDesignRow !== null", self.view)
+        # R2 photo resolution stays BEFORE the renderer branch (order pin).
+        self.assertLess(
+            self.view.index("MemberPhotoMediaService::publicUrl"),
+            self.view.index("include 'id_card_design_renderer.php';"),
+        )
+
+    def test_viewer_export_is_gated_until_ready(self):
+        # Pre-migration (available=false) must never block legacy printing.
+        self.assertIn(
+            "$idPrintBlocked = $idDesignReadiness['available'] && !$idDesignReadiness['ready'];",
+            self.view,
+        )
+        self.assertEqual(self.view.count("<?= $idPrintBlocked ? 'disabled"), 3)
+        self.assertIn("Printing blocked:", self.view)
+        self.assertIn("front artworks uploaded", self.view)
+        # The gate message names the exact dashboard destination.
+        self.assertIn("Super Admin → Branding → ID Card Designs", self.view)
+
+
+class IdCardDesignsV2RendererTests(unittest.TestCase):
+    """REND-01/02/03 + PREV-01: the shared renderer and its editor preview."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.renderer = rd("admin/id_cards/id_card_design_renderer.php")
+        cls.preview = rd("admin/id_cards/preview_design.php")
+
+    def test_renderer_keeps_export_contract(self):
+        self.assertIn("id-card-template id-design id-front", self.renderer)
+        self.assertIn("id-card-template id-design id-back", self.renderer)
+        self.assertIn("width:1011px;height:638px", self.renderer)
+        self.assertIn('crossOrigin="anonymous"', self.renderer)
+
+    def test_renderer_escapes_every_value(self):
+        self.assertIn("htmlspecialchars($value, ENT_QUOTES, 'UTF-8')", self.renderer)
+        self.assertIn("MemberCodeFormat::html", self.renderer)
+        # No short-echo tags at all — every echo goes through helpers above.
+        self.assertNotIn("<?=", self.renderer)
+
+    def test_renderer_back_falls_back_to_shared_template(self):
+        self.assertIn("$ID_CARD_SIDE = 'back';", self.renderer)
+        self.assertIn("include __DIR__ . '/id_card_template_layout.php';", self.renderer)
+        # Double-include safe (view includes the renderer twice per page).
+        self.assertIn("function_exists('idCardDesignValues')", self.renderer)
+        self.assertIn("function_exists('idCardDesignFieldHtml')", self.renderer)
+
+    def test_renderer_geometry_single_sourced(self):
+        self.assertIn("IdCardDesignService::fieldsFor($design, $side)", self.renderer)
+        self.assertIn("IdCardDesignService::defaultFields($side)", self.renderer)
+
+    def test_preview_design_is_role_gated_and_sample_only(self):
+        self.assertIn("in_array($role, ['super_admin', 'school_admin'], true)", self.preview)
+        self.assertIn("IdCardDesignService::sanitizeFields($decodedDraft)", self.preview)
+        self.assertIn("include __DIR__ . '/id_card_design_renderer.php'", self.preview)
+        self.assertIn("መስፍን መስፍን መስፍን", self.preview)
+        self.assertIn("'A-76392'", self.preview)
+        self.assertIn("Cache-Control: no-store", self.preview)
+        # No real member lookup — sample row only.
+        self.assertNotIn("FROM members", self.preview)
+
+
+class IdCardDesignsV2ManagerUiTests(unittest.TestCase):
+    """UI-01..03 + DOC-01: super-admin manager, JS/CSS contracts, ops doc."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.super_admin = rd("admin/dashboards/super-admin.php")
+        cls.js = rd("admin/js/id_card_designs.js")
+        cls.css = rd("admin/css/id_card_design.css")
+        cls.ops = rd("docs/OPERATIONS.md")
+        cls.api = rd("admin/api_id_card_designs.php")
+        cls.svc = rd("admin/backend/services/IdCardDesignService.php")
+        cls.access = rd("admin/access_control.php")
+
+    def test_super_admin_boots_manager_and_labels_legacy(self):
+        self.assertGreaterEqual(self.super_admin.count("bootIdDesigns()"), 2)
+        self.assertIn("id_card_designs.js", self.super_admin)
+        self.assertIn("window.ID_DESIGNS", self.super_admin)
+        self.assertIn("id_card_design.css", self.super_admin)
+        self.assertIn('id="idcDesigns"', self.super_admin)
+        self.assertIn("Legacy design (background + sliders)", self.super_admin)
+
+    def test_preview_design_is_role_mapped(self):
+        self.assertIn("'preview_design.php'   => ['super_admin', 'school_admin']", self.access)
+
+    def test_js_registry_matches_php_field_keys(self):
+        # Ordered identity: FRONT_FIELDS + BACK_FIELDS === FIELD_KEYS.
+        front = re.findall(r"'([a-z_]+)'", re.search(r"var FRONT_FIELDS = \[(.*?)\];", self.js, re.S).group(1))
+        back = re.findall(r"'([a-z_]+)'", re.search(r"var BACK_FIELDS = \[(.*?)\];", self.js, re.S).group(1))
+        svc = re.findall(r"'([a-z_]+)'", re.search(r"public const FIELD_KEYS = \[(.*?)\];", self.svc, re.S).group(1))
+        self.assertEqual(front + back, svc)
+
+    def test_js_drives_every_editor_action(self):
+        for action in (
+            "upload_artwork", "clear_artwork", "save_fields",
+            "save_positions", "set_active", "set_default",
+        ):
+            self.assertIn("'" + action + "'", self.js)
+        self.assertIn("preview_design.php", self.js)
+        self.assertIn("api_identity.php?action=list_positions", self.js)
+        self.assertIn("setTimeout(loadPreview, 250)", self.js)
+        self.assertIn("csrf_token", self.js)
+        self.assertIn("CANVAS_W = 1011", self.js)
+        self.assertIn("CANVAS_H = 638", self.js)
+        self.assertIn("ASPECT = 1.5846", self.js)
+        # Client-side ratio hint mirrors the server tolerance (±0.02 absolute).
+        self.assertIn("ASPECT_TOLERANCE = 0.02", self.js)
+
+    def test_css_pins_the_1011x638_canvas(self):
+        self.assertIn("width: 1011px; height: 638px", self.css)
+        self.assertIn(".idc-d-chip", self.css)
+
+    def test_default_fields_single_sourced(self):
+        self.assertIn("public static function defaultFields(string $side): array", self.svc)
+        self.assertIn("'default_fields'", self.api)
+        self.assertIn("IdCardDesignService::defaultFields('front')", self.api)
+
+    def test_operations_doc_covers_artwork_and_hard_block(self):
+        for token in (
+            "1.5846", "2022×1276", "sql/110_id_card_designs.sql",
+            "Hard block", "admin/id_cards/assets/designs/", "position → honorary → category",
+        ):
+            self.assertIn(token, self.ops)
+
+    @unittest.skipUnless(shutil.which("node"), "node is required for JS syntax check")
+    def test_js_syntax(self):
+        proc = subprocess.run(
+            ["node", "--check", str(ROOT / "admin/js/id_card_designs.js")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":

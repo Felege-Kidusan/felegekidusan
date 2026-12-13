@@ -153,6 +153,11 @@ try {
                     'status' => 'success',
                     'designs' => array_values($designs),
                     'readiness' => IdCardDesignService::readiness($conn),
+                    // Single source for the editor's empty-state grid (plan §4.2).
+                    'default_fields' => [
+                        'front' => IdCardDesignService::defaultFields('front'),
+                        'back' => IdCardDesignService::defaultFields('back'),
+                    ],
                 ],
                 JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
             );

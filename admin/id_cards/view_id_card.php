@@ -216,6 +216,28 @@ if ($resolvedQrDisk !== null && $resolvedQrRel !== '') {
 // Map DB columns to Template variables
 $member['emergency_name'] = $member['guardian_name'] ?? '---';
 $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
+
+// ── ID Card Designs v2 (PR B) ──────────────────────────────────────
+// Resolve this member's design for the render. Pre-migration both calls
+// no-op (feature detection) and $idDesignFront stays false, so the page
+// behaves exactly as before. D3: an already-generated card always stays
+// viewable — only PNG/PDF export is gated while artwork setup is incomplete.
+require_once __DIR__ . '/../backend/services/IdCardDesignService.php';
+require_once __DIR__ . '/id_card_design_renderer.php';
+$idDesignRow = \App\Services\IdCardDesignService::resolve($conn, $member);
+$idDesignReadiness = \App\Services\IdCardDesignService::readiness($conn);
+$idDesignFront = $idDesignRow !== null && trim((string)($idDesignRow['front_image_path'] ?? '')) !== '';
+// available=false (pre-migration) must NOT block printing — legacy flow.
+$idPrintBlocked = $idDesignReadiness['available'] && !$idDesignReadiness['ready'];
+$idDesignCtx = [
+    'full_name' => $full_name,
+    'christian_name' => $christian_name,
+    'age' => (string)$age,
+    'issue_eth' => $issueDateEth,
+    'expiry_eth' => $expiryDateEth,
+    'config' => $CONFIG,
+    'layout' => $ID_CARD_LAYOUT,
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -265,6 +287,12 @@ $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
                     Active (Exp: <?php echo $expiryDateEth; ?>)
                 </div>
             <?php endif; ?>
+            <?php if ($idPrintBlocked): ?>
+                <div class="bg-amber-100 text-amber-800 px-3 py-1 rounded font-bold text-sm flex items-center gap-2" title="Super Admin → Branding → ID Card Designs">
+                    <span class="w-2 h-2 bg-amber-600 rounded-full animate-pulse"></span>
+                    Printing blocked: <?php echo (int)$idDesignReadiness['with_front']; ?>/<?php echo (int)$idDesignReadiness['total']; ?> front artworks uploaded
+                </div>
+            <?php endif; ?>
         </div>
         <div class="flex gap-2">
             <!-- RENEW BUTTON -->
@@ -277,9 +305,9 @@ $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
                     <i class="fa-solid fa-rotate"></i> Update Date
                 </button>
             </form>
-            <button onclick="downloadPNG('front')" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm">PNG Front</button>
-            <button onclick="downloadPNG('back')" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm">PNG Back</button>
-            <button onclick="downloadPDF()" class="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded shadow font-semibold text-sm">Download PDF</button>
+            <button onclick="downloadPNG('front')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Front</button>
+            <button onclick="downloadPNG('back')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Back</button>
+            <button onclick="downloadPDF()" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">Download PDF</button>
         </div>
     </div>
 
@@ -288,15 +316,24 @@ $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
     <!-- PREVIEW AREA (What you see on screen) -->
     <div class="text-white font-bold mb-2">Card Preview (Front & Back)</div>
     <div class="preview-wrapper">
-        <!-- We clone the layout here just for viewing -->
-        <?php include 'id_card_template_layout.php'; ?>
+        <!-- Design-mode card (artwork + aligned fields) when this member's
+             design has front artwork; otherwise the legacy template. -->
+        <?php if ($idDesignFront): ?>
+            <?php include 'id_card_design_renderer.php'; ?>
+        <?php else: ?>
+            <?php include 'id_card_template_layout.php'; ?>
+        <?php endif; ?>
     </div>
 
 
     <!-- EXPORT AREA (Hidden off-screen, Full Size for High Quality) -->
     <div id="export-container">
         <!-- This includes the exact same HTML but 100% scale -->
-        <?php include 'id_card_template_layout.php'; ?>
+        <?php if ($idDesignFront): ?>
+            <?php include 'id_card_design_renderer.php'; ?>
+        <?php else: ?>
+            <?php include 'id_card_template_layout.php'; ?>
+        <?php endif; ?>
     </div>
 
     <script>
