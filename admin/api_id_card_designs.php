@@ -37,7 +37,7 @@ if (!\App\Services\FeatureGate::isEnabled('id_cards')) {
     exit;
 }
 
-$action = is_scalar($_REQUEST['action'] ?? '') ? (string)$_REQUEST['action'] : '';
+$action = is_scalar($_REQUEST['action'] ?? '') ? (string)($_REQUEST['action'] ?? '') : '';
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (!validateCsrf($_POST['csrf_token'] ?? '')) {
         http_response_code(403);
