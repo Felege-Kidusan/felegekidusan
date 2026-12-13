@@ -5,9 +5,11 @@ require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../backend/services/SecurityAuditService.php';
 require_once __DIR__ . '/../backend/services/IdentityCodeService.php';
 require_once __DIR__ . '/../backend/services/MemberCategory.php';
+require_once __DIR__ . '/../backend/services/MemberDirectoryService.php';
 
 use App\Services\IdentityCodeService;
 use App\Services\MemberCategory;
+use App\Services\MemberDirectoryService;
 use App\Services\SecurityAuditService;
 
 $idCardFail = static function (int $statusCode, string $message): never {
@@ -91,24 +93,21 @@ $installedNewFile = false;
 
 try {
     $pdo->beginTransaction();
+    // Eligibility (status + H4 clauses) is single-sourced in
+    // MemberDirectoryService::idCardEligibilitySql()/ID_CARD_ELIGIBLE_STATUS
+    // — the directory view and this locked fetch share the exact same rule
+    // and cannot drift. An ineligible or missing member yields no row.
     $statement = $pdo->prepare(
         'SELECT id, member_code, age_group, registration_type, member_type, membership_tier, status, id_card_status
-         FROM members WHERE id = ? FOR UPDATE'
+         FROM members
+         WHERE id = ?
+           AND `status` = ?
+           AND (' . MemberDirectoryService::idCardEligibilitySql() . ')
+         FOR UPDATE'
     );
-    $statement->execute([(int)$memberId]);
+    $statement->execute([(int)$memberId, MemberDirectoryService::ID_CARD_ELIGIBLE_STATUS]);
     $member = $statement->fetch(PDO::FETCH_ASSOC);
-    // H4 (updated 2026-11-18): promotions now flip waiting→direct, but
-    // legacy permanent+waiting rows were never backfilled by decision —
-    // the tier=permanent clause covers them. Keep in sync with
-    // MemberDirectoryService eligible_for_id_card.
-    $eligible = $member
-        && $member['status'] === 'active'
-        && (
-            in_array($member['registration_type'], ['direct', 'transfer'], true)
-            || $member['member_type'] === 'honorary'
-            || ($member['membership_tier'] ?? '') === 'permanent'
-        );
-    if (!$eligible) {
+    if (!$member) {
         throw new DomainException('The member is not eligible for an ID card.');
     }
 

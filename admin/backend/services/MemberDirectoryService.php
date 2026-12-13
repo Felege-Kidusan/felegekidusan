@@ -24,6 +24,27 @@ final class MemberDirectoryService
     private const PRIVILEGED_ROLES = ['super_admin', 'school_admin', 'info_dept', 'hr_dept'];
     private const ID_CARD_ROLES = ['super_admin', 'school_admin', 'hr_dept'];
 
+    /**
+     * Status half of the ID-card eligibility rule. Shared with
+     * generate_id_card.php's locked fetch — see idCardEligibilitySql().
+     */
+    public const ID_CARD_ELIGIBLE_STATUS = 'active';
+
+    /**
+     * Single source of truth for the ID-card eligibility predicate (SQL
+     * form). The directory view and generate_id_card.php both embed this
+     * exact string, so the rule can never drift between the two surfaces.
+     *
+     * H4 (updated 2026-11-18): promotions now flip waiting→direct, but
+     * legacy permanent+waiting rows were never backfilled by decision —
+     * the tier=permanent clause covers them. Callers apply the status half
+     * (ID_CARD_ELIGIBLE_STATUS) alongside this predicate.
+     */
+    public static function idCardEligibilitySql(): string
+    {
+        return "(`registration_type` IN ('direct', 'transfer') OR `member_type` = 'honorary' OR `membership_tier` = 'permanent')";
+    }
+
     private const FULL_COLUMNS = [
         'id', 'member_code', 'registration_type', 'member_type', 'status',
         'age_group', 'current_section', 'student_name', 'father_name',
@@ -89,7 +110,7 @@ final class MemberDirectoryService
         $columns = self::projection($role, $view);
         $criteria = self::normalize($input);
         if ($view === 'id_cards') {
-            $criteria['status'] = 'active';
+            $criteria['status'] = self::ID_CARD_ELIGIBLE_STATUS;
             $criteria['eligible_for_id_card'] = true;
         } elseif ($view === 'archive') {
             $criteria['status'] = 'archived';
@@ -288,11 +309,9 @@ final class MemberDirectoryService
         }
 
         if ($criteria['eligible_for_id_card']) {
-            // H4 (updated 2026-11-18): promotions now flip waiting→direct,
-            // but legacy permanent+waiting rows were never backfilled by
-            // decision — the tier=permanent clause covers them. Keep in
-            // sync with generate_id_card.php.
-            $where[] = "(`registration_type` IN ('direct', 'transfer') OR `member_type` = 'honorary' OR `membership_tier` = 'permanent')";
+            // Rule single-sourced in idCardEligibilitySql() — generate_id_card
+            // embeds the same string in its locked fetch (H4 note lives there).
+            $where[] = self::idCardEligibilitySql();
         }
 
         if ($criteria['membership_tier'] !== '') {

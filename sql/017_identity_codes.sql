@@ -13,7 +13,9 @@
 --
 -- Apply once during deployment with an authorized DB account. Renumbering
 -- of member codes and QR regeneration is performed by the reviewed CLI
--- tool admin/tools/migrate_identity_codes.php AFTER this file succeeds.
+-- tool admin/tools/migrate_identity_codes.php (or the Super Admin web
+-- runner admin/api_identity_migration.php — same shared engine) AFTER
+-- this file succeeds.
 -- ============================================================
 
 -- ── Departments ─────────────────────────────────────────────

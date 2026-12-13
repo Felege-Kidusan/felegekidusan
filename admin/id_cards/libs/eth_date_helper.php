@@ -43,12 +43,19 @@ function toEthiopianDate($gregorianDate) {
         : "$eday/$emonth/$eyear";
 }
 
+// ID-card expiry date = issue date + 4 years (4 Years Validity).
+// SINGLE SOURCE OF TRUTH for the validity window: the card viewer and
+// member.php both call this; id-card-directory.js mirrors the same +4y
+// rule client-side (parity guarded by tests/security/test_id_card_findings_r1.py).
+function idCardExpiryDate($generatedDate) {
+    $exp = $generatedDate ? new DateTime($generatedDate) : new DateTime();
+    $exp->modify('+4 years'); // 4 Years Validity
+    return $exp;
+}
+
 // Function to check expiry
 function isExpired($generatedDate) {
     if (!$generatedDate) return false;
-    $gen = new DateTime($generatedDate);
-    $exp = clone $gen;
-    $exp->modify('+4 years'); // 4 Years Validity
-    return (new DateTime() > $exp);
+    return (new DateTime() > idCardExpiryDate($generatedDate));
 }
 ?>
