@@ -49,6 +49,7 @@ Some folders are deliberately ignored by Git (`.gitignore`) but the code needs t
 |---|---|---|
 | `admin/id_cards/assets/qr/` | ID-card generation and QR renewal (`admin/id_cards/generate_id_card.php`, `IdentityCodeService`) | Tracked via `admin/id_cards/assets/qr/.htaccess` (generated PNGs stay gitignored), so `git clone`/`git pull` creates the folder automatically; on manual SFTP deploys or permission changes it must still exist and be writable (`755`, owned by the hosting account), otherwise ID-card generation answers "ID-card generation is temporarily unavailable" and logs "The deployment-managed ID-card QR directory is unavailable". This happened on production on 2026-10-23 before the folder was tracked |
 | `admin/var/search/` | Member search engine index (`MemberSearchService`, [ADR-0022](adr/0022-member-search-tntsearch.md)) | The engine auto-creates this folder on first backfill, but the PHP user must be able to write `admin/var/`. The index file holds member-name PII: keep the shipped `.htaccess` deny (Apache) or the §2.4 mirror (nginx). Never copy an index between servers — rebuild it with the backfill endpoint instead. Without a readable index, search silently falls back to plain MySQL. Instant rollback of the directory cutover: set `MemberSearchService::$directoryCutover = false` (one line, no other change) |
+| `admin/id_cards/assets/designs/` | ID-card design v2 artwork uploads (`api_id_card_designs.php`, `IdCardDesignService`) | Tracked via `admin/id_cards/assets/designs/.htaccess` (artwork files stay gitignored), so `git clone`/`git pull` creates the folder automatically. On manual SFTP deploys it must exist and be writable (`755`) or artwork upload answers "The deployment-managed ID-card design directory is unavailable" — see §8 |
 
 The wider list of writable folders is in [`audits/DEPLOYMENT_RUNBOOK.md`](audits/DEPLOYMENT_RUNBOOK.md) ("Stage 3 — File permissions"). It has not been re-verified against production.
 
@@ -254,3 +255,39 @@ Each question can be answered without changing anything. Most need production ac
 | Q-8 | How is the beta server updated? | Written description of the current procedure |
 | Q-9 | Does any caller outside `frontend/` use `backend/api/*`? | Web-server access logs, filtered by path |
 | Q-10 | Which MariaDB version runs in production? The last record is 11.4, from a 2026-10-02 schema dump (`sql/054_legacy_era_columns.sql` line 33) | The server version shown in phpMyAdmin |
+
+## 8. ID card designs (multi-design system)
+
+Design doc: [`ID_CARD_DESIGNS_V2_DESIGN.md`](ID_CARD_DESIGNS_V2_DESIGN.md). Five rule-driven designs (children / youth / young adults / honorary / leadership) each print from an **uploaded prefinal artwork image**; only the dynamic member fields are aligned on top of it. Rules resolve live at render time — position → honorary → category → default (`IdCardDesignService::resolve`).
+
+### 8.1 Rollout / migration
+
+1. Deploy the code, then apply `sql/110_id_card_designs.sql` once (phpMyAdmin, per §2). The migration is idempotent and seeds five designs plus the category/honorary rules.
+2. Until the migration runs, everything feature-detects the tables and the system behaves exactly as before (legacy template only).
+3. **Hard block (decision D3):** once the tables exist, card generation (`generate_id_card.php`, create + renew) answers **422** and the viewer's PNG/PDF export buttons stay disabled with a banner while any **active** design is missing its front artwork. Already-generated cards remain viewable (legacy render). The dashboard's Branding section shows the readiness banner: "N/5 designs ready — card printing is blocked…".
+4. Unblock: Super Admin → Branding → **ID Card Designs** → upload front artwork for every design, align fields, map leadership positions. Back artwork is optional per design — until uploaded, the shared legacy back template prints.
+
+### 8.2 Artwork specification (enforced server-side)
+
+| Check | Rule |
+|---|---|
+| Format | PNG, JPG/JPEG or WebP only (GIF and SVG rejected) |
+| Size | 1 byte – 5 MB |
+| MIME | `finfo` + `getimagesize` must agree |
+| Dimensions | ≥ 1011×638 px, ≤ 8000×8000 px |
+| Aspect ratio | \|w/h − 1.5846\| ≤ 0.02 (1011:638 card ratio) |
+| Stored as | resized to exactly **2022×1276** at `admin/id_cards/assets/designs/design_{id}_{front\|back}.{ext}` (2× for crisp `scale:2` html2canvas export) |
+
+The editor's upload hint repeats the ratio before upload; server errors state the exact required ratio.
+
+### 8.3 Directories and permissions
+
+- Artwork lives in `admin/id_cards/assets/designs/` — tracked `.htaccess` (deny script execution + listing), artwork files gitignored (§2.1). Directory must be `755` and writable by the PHP user.
+- Field alignment is stored per design/side as JSON in `id_card_designs.front_fields` / `back_fields` (MEDIUMTEXT — no JSON column type, repo convention).
+
+### 8.4 Day-2 operations
+
+- **Change which positions get the leadership design:** Branding → ID Card Designs → Edit → Positions tab → save. No code change, no migration.
+- **Reassign categories / honorary:** `id_card_design_rules` rows (seeded for A/B/C + honorary); the API supports the position rules, category/honorary seeds live in `sql/110`.
+- **Printing is blocked?** Check the readiness banner in Branding and the viewer banner (it lists the missing designs). Generation failures show the same list as a 422 page.
+- **Legacy designer** remains under "Legacy design (background + sliders)" and still drives the fallback card and the shared back.

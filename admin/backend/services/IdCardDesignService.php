@@ -308,6 +308,48 @@ final class IdCardDesignService
     }
 
     /**
+     * Default "centered column grid" layout used when a side has no stored
+     * fields yet (first upload seeds the editor with this — plan §4.2).
+     * Front values sit left of centre, back values in a left column with
+     * the QR box right — the admin drags them onto the baked artwork.
+     *
+     * @return array<string,array<string,mixed>>
+     */
+    public static function defaultFields(string $side): array
+    {
+        if ($side === 'front') {
+            return [
+                'photo' => ['enabled' => true, 'x' => 44, 'y' => 150, 'w' => 250, 'h' => 330],
+                'full_name' => ['enabled' => true, 'x' => 330, 'y' => 156, 'w' => 630, 'size' => 34, 'align' => 'left', 'weight' => 'bold'],
+                'christian_name' => ['enabled' => true, 'x' => 330, 'y' => 222, 'w' => 630, 'size' => 26, 'align' => 'left'],
+                'gender' => ['enabled' => true, 'x' => 330, 'y' => 284, 'w' => 180, 'size' => 24, 'align' => 'left'],
+                'age' => ['enabled' => true, 'x' => 550, 'y' => 284, 'w' => 180, 'size' => 24, 'align' => 'left'],
+                'member_code' => ['enabled' => true, 'x' => 330, 'y' => 344, 'w' => 420, 'size' => 24, 'align' => 'left', 'weight' => 'bold'],
+                'logo' => ['enabled' => false, 'x' => 44, 'y' => 30, 'w' => 120, 'h' => 120],
+                'seal' => ['enabled' => false, 'x' => 830, 'y' => 450, 'w' => 140, 'h' => 140],
+                'sig_head' => ['enabled' => false, 'x' => 60, 'y' => 520, 'w' => 200, 'h' => 70],
+                'sig_admin' => ['enabled' => false, 'x' => 330, 'y' => 520, 'w' => 200, 'h' => 70],
+                'sig_head_text' => ['enabled' => false, 'x' => 60, 'y' => 596, 'w' => 200, 'size' => 14, 'align' => 'center'],
+                'sig_admin_text' => ['enabled' => false, 'x' => 330, 'y' => 596, 'w' => 200, 'size' => 14, 'align' => 'center'],
+            ];
+        }
+        if ($side === 'back') {
+            return [
+                'phone' => ['enabled' => true, 'x' => 60, 'y' => 150, 'w' => 560, 'size' => 26, 'align' => 'left'],
+                'address' => ['enabled' => true, 'x' => 60, 'y' => 214, 'w' => 560, 'size' => 26, 'align' => 'left'],
+                'emergency_name' => ['enabled' => true, 'x' => 60, 'y' => 330, 'w' => 560, 'size' => 26, 'align' => 'left'],
+                'emergency_phone' => ['enabled' => true, 'x' => 60, 'y' => 394, 'w' => 560, 'size' => 26, 'align' => 'left'],
+                'issue_date' => ['enabled' => true, 'x' => 60, 'y' => 470, 'w' => 300, 'size' => 24, 'align' => 'left'],
+                'expiry_date' => ['enabled' => true, 'x' => 380, 'y' => 470, 'w' => 300, 'size' => 24, 'align' => 'left'],
+                'qr' => ['enabled' => true, 'x' => 700, 'y' => 170, 'w' => 240, 'h' => 240],
+                'qr_hint' => ['enabled' => false, 'x' => 690, 'y' => 424, 'w' => 260, 'size' => 16, 'align' => 'center'],
+                'foot_back' => ['enabled' => false, 'x' => 60, 'y' => 580, 'w' => 880, 'size' => 16, 'align' => 'left'],
+            ];
+        }
+        return [];
+    }
+
+    /**
      * Decoded + sanitized field map for one side of a design row.
      *
      * @param array<string,mixed> $design
