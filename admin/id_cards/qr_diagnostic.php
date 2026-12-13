@@ -2,7 +2,7 @@
 // FILE: /admin/id_cards/qr_diagnostic.php
 // RUN THIS ONCE TO CHECK YOUR QR CODE SETUP
 // DELETE THIS FILE AFTER USE (for security)
-require_once '../config.php';
+require_once __DIR__ . '/../config.php';
 
 echo "<pre style='font-family:monospace; font-size:14px; padding:20px;'>\n";
 echo "=== QR CODE DIAGNOSTIC REPORT ===\n";
@@ -98,7 +98,7 @@ if (file_exists($qr_lib) && extension_loaded('gd')) {
     
     if (!is_dir($qr_dir)) mkdir($qr_dir, 0755, true); // 0755, never world-writable
 
-    QRcode::png("' . SITE_URL . '/test", $test_file, QR_ECLEVEL_L, 4, 2);
+    QRcode::png(rtrim((string)SITE_URL, '/') . '/test', $test_file, QR_ECLEVEL_L, 4, 2);
     
     if (file_exists($test_file)) {
         echo "   ✅ QR generation works! Test file created successfully.\n";

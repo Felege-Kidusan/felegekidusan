@@ -55,14 +55,17 @@ $check->free();
 require_once __DIR__ . '/id_cards/libs/qr_loader.php';
 
 $outcome = IdentityMigrationService::renumberAll($conn, $mode === 'dry_run');
-$conn->close();
 
+// Audit on the OPEN connection (OPS-01): record() must run before the
+// close, otherwise the activity_logs insert silently fails and the web
+// renumbering run leaves no audit trail.
 SecurityAuditService::record(
-    $GLOBALS['conn'] ?? null,
+    $conn,
     'Identity Migration ' . ucfirst($mode),
     ['renumbered' => $outcome['renumbered']],
     'system'
 );
+$conn->close();
 
 echo json_encode([
     'status' => 'success',

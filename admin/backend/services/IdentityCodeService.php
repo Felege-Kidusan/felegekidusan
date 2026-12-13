@@ -298,7 +298,7 @@ final class IdentityCodeService
         }
 
         require_once __DIR__ . '/../../id_cards/libs/qr_loader.php';
-        if (!class_exists('\\QRcode') || !extension_loaded('gd') || !function_exists('imagepng')) {
+        if (!class_exists('QRcode') || !extension_loaded('gd') || !function_exists('imagepng')) {
             return false;
         }
 
