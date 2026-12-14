@@ -192,9 +192,29 @@ class IdCardDesignsV2ServiceTests(unittest.TestCase):
     def test_assert_ready_blocks_with_actionable_message(self):
         seg = self.svc.split("function assertReady(", 1)[1].split("function resolve(", 1)[0]
         self.assertIn("throw new \\DomainException", seg)
-        self.assertIn("'ID card designs are not ready. Upload front artwork for: '", seg)
+        self.assertIn("'ID card designs are not ready. Upload front and back artwork for: '", seg)
         self.assertIn("Super Admin → Branding → ID Card Designs", self.svc)
-        self.assertIn("return; // before sql/110 the legacy flow is untouched", seg)
+        self.assertIn("return; // before sql/110 the migration-less flow is untouched", seg)
+
+    def test_readiness_requires_front_and_back(self):
+        # Scope 2026-12-13: back artwork is REQUIRED (no legacy back).
+        self.assertIn(
+            "'SELECT label_am, front_image_path, back_image_path FROM id_card_designs", self.svc
+        )
+        self.assertIn("'with_back' => $withBack,", self.svc)
+        self.assertIn("if ($front === '' || $back === '') {", self.svc)
+
+    def test_artwork_goes_to_r2_with_local_fallback(self):
+        # Upload pushes to R2 (fail-open); serving prefers the CDN via a
+        # memoized HEAD, falling back to the local path.
+        self.assertIn("MemberPhotoMediaService::storeKey(", self.svc)
+        self.assertIn("MemberPhotoMediaService::deleteKey(", self.svc)
+        self.assertIn("MemberPhotoMediaService::headKey(", self.svc)
+        self.assertIn("MemberPhotoMediaService::urlForKey(", self.svc)
+        self.assertIn("function artworkPublicUrl(", self.svc)
+        self.assertIn("id_cards/designs/", self.svc)
+        # The manager list resolves artwork URLs the same way.
+        self.assertIn("IdCardDesignService::artworkPublicUrl(", self.api)
 
     # ── SVC-06: sanitization contract ──────────────────────────────
     def test_sanitize_fields_gates_and_clamps(self):
@@ -353,22 +373,29 @@ class IdCardDesignsV2RbacAndAssetTests(unittest.TestCase):
 
 
 class IdCardDesignsV2LegacyPreservationTests(unittest.TestCase):
-    """D4: PR A must not disturb the legacy designer or renderer."""
+    """Scope 2026-12-13: every legacy UI surface is removed from the
+    dashboard/viewer, while the pinned legacy FILES (template, layout
+    service, designer script, settings endpoint) stay untouched for
+    their own contract tests."""
 
     @classmethod
     def setUpClass(cls):
         cls.super_admin = rd("admin/dashboards/super-admin.php")
         cls.template = rd("admin/id_cards/id_card_template_layout.php")
 
-    def test_legacy_designer_still_booted(self):
-        self.assertIn("bootIdDesigner()", self.super_admin)
+    def test_legacy_ui_removed_from_dashboard(self):
+        self.assertNotIn("bootIdDesigner()", self.super_admin)
+        self.assertNotIn("Legacy design (background + sliders)", self.super_admin)
+        self.assertNotIn("id_card_designer", self.super_admin)
+        self.assertNotIn("'card_bg'", self.super_admin)
+        self.assertNotIn("reloadIdDesignerPreview", self.super_admin)
+        # Files + endpoints stay (their own tests include them directly).
         self.assertTrue((ROOT / "admin/js/id_card_designer.js").is_file())
-        # The legacy settings endpoint and layout schema stay untouched.
         self.assertIn("_id_card_settings", rd("admin/api_branding.php"))
         self.assertIn("class IdCardLayout", rd("admin/backend/services/IdCardLayout.php"))
 
     def test_legacy_template_renderer_untouched(self):
-        # PR B keeps this renderer for the back side and pre-migration runs.
+        # Kept as a pinned legacy artifact; the viewer no longer includes it.
         self.assertIn("<div class=\"id-card-template", self.template)
         layout = rd("admin/backend/services/IdCardLayout.php")
         self.assertIn("public const CANVAS_W = 1011;", layout)
@@ -470,15 +497,19 @@ class IdCardDesignsV2GateTests(unittest.TestCase):
         )
         self.assertIn("use App\\Services\\IdCardDesignService;", self.generate)
 
-    def test_view_branches_renderer_and_legacy_twice(self):
+    def test_view_renders_design_or_not_ready_panel(self):
         # preview-wrapper AND export-container each carry the same branch.
         self.assertEqual(self.view.count("include 'id_card_design_renderer.php';"), 2)
-        self.assertEqual(self.view.count("include 'id_card_template_layout.php';"), 2)
+        # No legacy fallback anywhere in the viewer (scope 2026-12-13).
+        self.assertEqual(self.view.count("include 'id_card_template_layout.php';"), 0)
+        self.assertNotIn("id_card_template_layout", self.view)
         self.assertIn(
             "$idDesignRow = \\App\\Services\\IdCardDesignService::resolve($conn, $member);",
             self.view,
         )
         self.assertIn("$idDesignFront = $idDesignRow !== null", self.view)
+        # Unrenderable member → professional bilingual panel, never a card.
+        self.assertIn("idCardDesignNotReadyHtml('member')", self.view)
         # R2 photo resolution stays BEFORE the renderer branch (order pin).
         self.assertLess(
             self.view.index("MemberPhotoMediaService::publicUrl"),
@@ -486,14 +517,18 @@ class IdCardDesignsV2GateTests(unittest.TestCase):
         )
 
     def test_viewer_export_is_gated_until_ready(self):
-        # Pre-migration (available=false) must never block legacy printing.
+        # The pinned readiness formula; unrenderability is OR-ed on top so
+        # a member with no design/artwork can never export either.
         self.assertIn(
             "$idPrintBlocked = $idDesignReadiness['available'] && !$idDesignReadiness['ready'];",
             self.view,
         )
+        self.assertIn("if (!$idDesignFront) {", self.view)
+        self.assertIn("$idPrintBlocked = true;", self.view)
         self.assertEqual(self.view.count("<?= $idPrintBlocked ? 'disabled"), 3)
         self.assertIn("Printing blocked:", self.view)
-        self.assertIn("front artworks uploaded", self.view)
+        self.assertIn("$idDesignReadiness['with_back']", self.view)
+        self.assertIn("front and back artworks to unlock printing", self.view)
         # The gate message names the exact dashboard destination.
         self.assertIn("Super Admin → Branding → ID Card Designs", self.view)
 
@@ -518,9 +553,15 @@ class IdCardDesignsV2RendererTests(unittest.TestCase):
         # No short-echo tags at all — every echo goes through helpers above.
         self.assertNotIn("<?=", self.renderer)
 
-    def test_renderer_back_falls_back_to_shared_template(self):
-        self.assertIn("$ID_CARD_SIDE = 'back';", self.renderer)
-        self.assertIn("include __DIR__ . '/id_card_template_layout.php';", self.renderer)
+    def test_renderer_back_never_falls_back_to_legacy(self):
+        # Scope 2026-12-13: no legacy back; a bilingual panel explains it.
+        self.assertNotIn("include __DIR__ . '/id_card_template_layout.php'", self.renderer)
+        self.assertNotIn("$ID_CARD_SIDE", self.renderer)
+        self.assertIn("idCardDesignNotReadyHtml('back')", self.renderer)
+        self.assertIn("function_exists('idCardDesignNotReadyHtml')", self.renderer)
+        self.assertIn("የመታወቂያ ካርድ አልተዘጋጀም", self.renderer)
+        # Artwork URLs resolve through the R2-aware helper.
+        self.assertIn("IdCardDesignService::artworkPublicUrl($path)", self.renderer)
         # Double-include safe (view includes the renderer twice per page).
         self.assertIn("function_exists('idCardDesignValues')", self.renderer)
         self.assertIn("function_exists('idCardDesignFieldHtml')", self.renderer)
@@ -553,13 +594,29 @@ class IdCardDesignsV2ManagerUiTests(unittest.TestCase):
         cls.svc = rd("admin/backend/services/IdCardDesignService.php")
         cls.access = rd("admin/access_control.php")
 
-    def test_super_admin_boots_manager_and_labels_legacy(self):
+    def test_super_admin_boots_manager_and_drops_legacy(self):
         self.assertGreaterEqual(self.super_admin.count("bootIdDesigns()"), 2)
         self.assertIn("id_card_designs.js", self.super_admin)
         self.assertIn("window.ID_DESIGNS", self.super_admin)
         self.assertIn("id_card_design.css", self.super_admin)
         self.assertIn('id="idcDesigns"', self.super_admin)
-        self.assertIn("Legacy design (background + sliders)", self.super_admin)
+        # Legacy designer + Card background card are gone (2026-12-13).
+        self.assertNotIn("Legacy design (background + sliders)", self.super_admin)
+        self.assertNotIn("bootIdDesigner", self.super_admin)
+
+    def test_manager_upload_is_modern_and_bilingual(self):
+        # Drag & drop + progress + inline bilingual validation (2026-12-13).
+        self.assertIn("addEventListener('drop'", self.js)
+        self.assertIn("addEventListener('dragover'", self.js)
+        self.assertIn("xhr.upload.onprogress", self.js)
+        self.assertIn("URL.createObjectURL", self.js)
+        self.assertIn("data-prog", self.js)
+        self.assertIn("data-err", self.js)
+        self.assertIn("/ እባክዎ ትክክለኛ ሥዕል ይምረጡ።", self.js)
+        # Per-design independent states on the grid cards.
+        self.assertIn("needs front", self.js)
+        self.assertIn("needs back", self.js)
+        self.assertIn("'ready'", self.js)
 
     def test_preview_design_is_role_mapped(self):
         self.assertIn("'preview_design.php'   => ['super_admin', 'school_admin']", self.access)

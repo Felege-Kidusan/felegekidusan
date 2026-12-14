@@ -138,8 +138,9 @@ class BrandingLogoPipelineTests(unittest.TestCase):
         # File input & client validator must not accept SVG (server rejects SVG for XSS safety)
         self.assertNotIn("image/svg+xml\" style=\"display:none\" onchange=\"brandUpload", src)
         self.assertNotIn("svg\\+xml", src)
-        # Must refresh ID Card Designer preview after uploading/removing any branding asset
-        self.assertIn("window.reloadIdDesignerPreview(key==='card_bg'", src)
+        # The legacy ID Card Designer (and its preview reload) is removed;
+        # branding uploads only refresh the asset grid.
+        self.assertNotIn("window.reloadIdDesignerPreview", src)
         self.assertIn("URL.revokeObjectURL(localUrl)", src)
         self.assertIn("await loadBranding(true, false)", src)
         self.assertIn("await loadBranding(true, true)", src)

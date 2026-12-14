@@ -263,9 +263,9 @@ Design doc: [`ID_CARD_DESIGNS_V2_DESIGN.md`](ID_CARD_DESIGNS_V2_DESIGN.md). Five
 ### 8.1 Rollout / migration
 
 1. Deploy the code, then apply `sql/110_id_card_designs.sql` once (phpMyAdmin, per §2). The migration is idempotent and seeds five designs plus the category/honorary rules.
-2. Until the migration runs, everything feature-detects the tables and the system behaves exactly as before (legacy template only).
-3. **Hard block (decision D3):** once the tables exist, card generation (`generate_id_card.php`, create + renew) answers **422** and the viewer's PNG/PDF export buttons stay disabled with a banner while any **active** design is missing its front artwork. Already-generated cards remain viewable (legacy render). The dashboard's Branding section shows the readiness banner: "N/5 designs ready — card printing is blocked…".
-4. Unblock: Super Admin → Branding → **ID Card Designs** → upload front artwork for every design, align fields, map leadership positions. Back artwork is optional per design — until uploaded, the shared legacy back template prints.
+2. Until the migration runs, everything feature-detects the tables and the viewer shows the bilingual "ID card not configured" panel (there is **no legacy fallback render** — scope decision 2026-12-13).
+3. **Hard block:** once the tables exist, card generation (`generate_id_card.php`, create + renew) answers **422** and the viewer's PNG/PDF export buttons stay disabled with a banner while any **active** design is missing its **front OR back** artwork. The viewer never renders the old card: a member without a renderable design sees a professional bilingual message panel instead.
+4. Unblock: Super Admin → Branding → **ID Card Designs** → upload **front AND back artwork** for every design (both sides are required), align fields, map leadership positions. The dashboard's Branding section shows the readiness banner ("N/5 front · M/5 back — card printing is blocked…").
 
 ### 8.2 Artwork specification (enforced server-side)
 
@@ -278,7 +278,9 @@ Design doc: [`ID_CARD_DESIGNS_V2_DESIGN.md`](ID_CARD_DESIGNS_V2_DESIGN.md). Five
 | Aspect ratio | \|w/h − 1.5846\| ≤ 0.02 (1011:638 card ratio) |
 | Stored as | resized to exactly **2022×1276** at `admin/id_cards/assets/designs/design_{id}_{front\|back}.{ext}` (2× for crisp `scale:2` html2canvas export) |
 
-The editor's upload hint repeats the ratio before upload; server errors state the exact required ratio.
+The editor's upload hint repeats the ratio before upload; server errors state the exact required ratio. The uploader is drag-and-drop with a live progress bar, an instant thumbnail preview and bilingual (English + Amharic) inline validation errors.
+
+**Storage (local + R2 CDN):** every upload is written to the local design directory (source of truth) **and** pushed to Cloudflare R2 under `id_cards/designs/…` when `MEZMUR_MEDIA_*` is configured (same bucket as member photos, §2.5). Artwork URLs resolve through `IdCardDesignService::artworkPublicUrl()` — CDN first (memoized HEAD per request), local path as the fallback — so deployments without R2, and artworks uploaded before R2 was wired, keep working unchanged. R2 push/delete failures are logged and never fail the upload.
 
 ### 8.3 Directories and permissions
 
@@ -289,5 +291,5 @@ The editor's upload hint repeats the ratio before upload; server errors state th
 
 - **Change which positions get the leadership design:** Branding → ID Card Designs → Edit → Positions tab → save. No code change, no migration.
 - **Reassign categories / honorary:** `id_card_design_rules` rows (seeded for A/B/C + honorary); the API supports the position rules, category/honorary seeds live in `sql/110`.
-- **Printing is blocked?** Check the readiness banner in Branding and the viewer banner (it lists the missing designs). Generation failures show the same list as a 422 page.
-- **Legacy designer** remains under "Legacy design (background + sliders)" and still drives the fallback card and the shared back.
+- **Printing is blocked?** Check the readiness banner in Branding and the viewer banner (it lists the missing designs per side). Generation failures show the same list as a 422 page. The viewer, when a member's design is not configured, shows a bilingual "ID card not configured" panel — never the old card.
+- **Legacy designer removed** (scope decision 2026-12-13): the slider designer, the global Card background upload and every legacy render fallback are gone. Per-design artwork in the ID Card Designs manager is the only design surface; the pinned legacy files (`id_card_template_layout.php`, `id_card_designer.js`, `preview.php`, `print_template.php`) remain on disk for their own tests but are no longer linked from the dashboard or viewer.

@@ -217,18 +217,22 @@ if ($resolvedQrDisk !== null && $resolvedQrRel !== '') {
 $member['emergency_name'] = $member['guardian_name'] ?? '---';
 $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
 
-// ── ID Card Designs v2 (PR B) ──────────────────────────────────────
-// Resolve this member's design for the render. Pre-migration both calls
-// no-op (feature detection) and $idDesignFront stays false, so the page
-// behaves exactly as before. D3: an already-generated card always stays
-// viewable — only PNG/PDF export is gated while artwork setup is incomplete.
+// ── ID Card Designs v2 ─────────────────────────────────────────────
+// Resolve this member's design for the render. No legacy fallback:
+// without a renderable design the page shows the bilingual
+// not-configured panel and every export stays locked.
 require_once __DIR__ . '/../backend/services/IdCardDesignService.php';
 require_once __DIR__ . '/id_card_design_renderer.php';
 $idDesignRow = \App\Services\IdCardDesignService::resolve($conn, $member);
 $idDesignReadiness = \App\Services\IdCardDesignService::readiness($conn);
 $idDesignFront = $idDesignRow !== null && trim((string)($idDesignRow['front_image_path'] ?? '')) !== '';
-// available=false (pre-migration) must NOT block printing — legacy flow.
 $idPrintBlocked = $idDesignReadiness['available'] && !$idDesignReadiness['ready'];
+// No legacy fallback: when this member's card cannot be rendered (no
+// design assigned / front artwork missing / pre-migration) the page
+// shows the bilingual not-configured panel and exports stay locked.
+if (!$idDesignFront) {
+    $idPrintBlocked = true;
+}
 $idDesignCtx = [
     'full_name' => $full_name,
     'christian_name' => $christian_name,
@@ -290,7 +294,15 @@ $idDesignCtx = [
             <?php if ($idPrintBlocked): ?>
                 <div class="bg-amber-100 text-amber-800 px-3 py-1 rounded font-bold text-sm flex items-center gap-2" title="Super Admin → Branding → ID Card Designs">
                     <span class="w-2 h-2 bg-amber-600 rounded-full animate-pulse"></span>
-                    Printing blocked: <?php echo (int)$idDesignReadiness['with_front']; ?>/<?php echo (int)$idDesignReadiness['total']; ?> front artworks uploaded
+                    <?php if (!$idDesignReadiness['available']): ?>
+                        Printing blocked: the ID card design system is being set up
+                    <?php elseif ($idDesignRow === null): ?>
+                        Printing blocked: no ID card design is assigned to this member yet
+                    <?php elseif (trim((string)($idDesignRow['front_image_path'] ?? '')) === ''): ?>
+                        Printing blocked: this member's design still needs its front artwork
+                    <?php else: ?>
+                        Printing blocked: artwork incomplete — <?php echo (int)$idDesignReadiness['with_front']; ?>/<?php echo (int)$idDesignReadiness['total']; ?> front, <?php echo (int)$idDesignReadiness['with_back']; ?>/<?php echo (int)$idDesignReadiness['total']; ?> back uploaded
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
         </div>
@@ -305,9 +317,9 @@ $idDesignCtx = [
                     <i class="fa-solid fa-rotate"></i> Update Date
                 </button>
             </form>
-            <button onclick="downloadPNG('front')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Front</button>
-            <button onclick="downloadPNG('back')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Back</button>
-            <button onclick="downloadPDF()" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">Download PDF</button>
+            <button onclick="downloadPNG('front')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front and back artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Front</button>
+            <button onclick="downloadPNG('back')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front and back artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Back</button>
+            <button onclick="downloadPDF()" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front and back artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">Download PDF</button>
         </div>
     </div>
 
@@ -317,22 +329,22 @@ $idDesignCtx = [
     <div class="text-white font-bold mb-2">Card Preview (Front & Back)</div>
     <div class="preview-wrapper">
         <!-- Design-mode card (artwork + aligned fields) when this member's
-             design has front artwork; otherwise the legacy template. -->
+             design has front artwork; otherwise the bilingual
+             not-configured panel (no legacy fallback). -->
         <?php if ($idDesignFront): ?>
             <?php include 'id_card_design_renderer.php'; ?>
         <?php else: ?>
-            <?php include 'id_card_template_layout.php'; ?>
+            <?php echo idCardDesignNotReadyHtml('member'); ?>
         <?php endif; ?>
     </div>
 
 
     <!-- EXPORT AREA (Hidden off-screen, Full Size for High Quality) -->
     <div id="export-container">
-        <!-- This includes the exact same HTML but 100% scale -->
+        <!-- This includes the exact same HTML but 100% scale; empty
+             when nothing renderable exists (exports are locked then). -->
         <?php if ($idDesignFront): ?>
             <?php include 'id_card_design_renderer.php'; ?>
-        <?php else: ?>
-            <?php include 'id_card_template_layout.php'; ?>
         <?php endif; ?>
     </div>
 

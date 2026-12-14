@@ -46,6 +46,12 @@
 .idc-d-upprev { aspect-ratio: 1011 / 638; border-radius: 6px; background: repeating-conic-gradient(#1a1f2e 0% 25%, #131720 0% 50%) 50%/14px 14px; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: .55rem; }
 .idc-d-upprev img { width: 100%; height: 100%; object-fit: contain; }
 .idc-d-upprev .none { color: #64748b; font-size: .7rem; font-weight: 700; }
+.idc-d-upprev { cursor: pointer; }
+.idc-d-upcard.drag .idc-d-upprev { outline: 2px dashed #22c55e; outline-offset: -4px; background: rgba(34, 197, 94, .10); }
+.idc-d-upprog { position: relative; height: 18px; border-radius: 9px; background: #0b0e16; overflow: hidden; margin-bottom: .45rem; display: flex; align-items: center; }
+.idc-d-upprog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #16a34a, #22c55e); transition: width .15s; }
+.idc-d-upprog span { position: relative; font-size: .62rem; color: #e2e8f0; padding: 0 .45rem; font-weight: 700; }
+.idc-d-uperr { color: #fca5a5; font-size: .68rem; line-height: 1.55; background: rgba(127, 29, 29, .35); border: 1px solid rgba(239, 68, 68, .4); border-radius: 6px; padding: .38rem .5rem; margin-bottom: .45rem; }
 .idc-d-uprow { display: flex; gap: .45rem; }
 .idc-d-uprow .idc-d-btn { flex: 0 0 auto; }
 

@@ -169,6 +169,49 @@ if (!function_exists('idCardDesignFieldHtml')) {
     }
 }
 
+if (!function_exists('idCardDesignNotReadyHtml')) {
+    /**
+     * Professional bilingual "not configured" panel — the ONLY thing
+     * shown where a card cannot be rendered yet (no legacy fallback).
+     *
+     * @param string $variant 'member' (design/artwork not set up for
+     *                         this member) | 'back' (back artwork pending)
+     */
+    function idCardDesignNotReadyHtml(string $variant = 'member'): string
+    {
+        if ($variant === 'back') {
+            $titleEn = 'Back artwork not uploaded yet';
+            $bodyEn = 'Printing stays locked until every design has its front and back artwork. '
+                . 'The back of this card will appear here once it is uploaded.';
+            $titleAm = 'የጀርባ ሥዕል አልተሰቀለም';
+            $bodyAm = 'ሁሉም ንድፎች ፊትና ጀርባ ሥዕል እስኪሆኑ ማተም ይቆማል። ሥዕሉ ከተሰቀለ በኋላ ይህ በኋላይታያል።';
+        } else {
+            $titleEn = 'ID card not configured';
+            $bodyEn = 'This member’s ID card design is not ready yet. Once the Super Admin finishes '
+                . 'the artwork in Branding → ID Card Designs, the card and printing options will appear here.';
+            $titleAm = 'የመታወቂያ ካርድ አልተዘጋጀም';
+            $bodyAm = 'የዚህ አባል የመታወቂያ ካርድ ንድፍ እስካሁን አልተዘጋጀም። አስተዳዳሪው በBranding → ID Card Designs '
+                . 'ላይ ሥዕሉን ካጠናቀቀ ከዚያ ካርዱና ማተሙ እዚህ ይታያል።';
+        }
+        $e = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+        return '<div class="idc-notready" style="width:1011px;box-sizing:border-box;padding:64px 72px;'
+            . 'background:#fff;border:2px dashed #b91c1c;border-radius:18px;text-align:center;'
+            . 'font-family:\'Noto Sans Ethiopic\',sans-serif;color:#111827;">'
+            . '<div style="font-size:54px;line-height:1;color:#b91c1c;opacity:.85;">'
+            . '<i class="fa-solid fa-id-card-clip"></i></div>'
+            . '<div style="font-size:34px;font-weight:900;margin-top:18px;">' . $e($titleEn) . '</div>'
+            . '<div style="font-size:19px;line-height:1.55;margin-top:12px;color:#374151;max-width:760px;margin-left:auto;margin-right:auto;">'
+            . $e($bodyEn) . '</div>'
+            . '<div style="font-size:22px;font-weight:700;margin-top:20px;color:#600000;">' . $e($titleAm) . '</div>'
+            . '<div style="font-size:17px;line-height:1.7;margin-top:8px;color:#4b5563;max-width:760px;margin-left:auto;margin-right:auto;">'
+            . $e($bodyAm) . '</div>'
+            . '<div style="margin-top:22px;font-size:15px;color:#6b7280;">'
+            . '<i class="fa-solid fa-arrow-right" style="color:#b91c1c;"></i> '
+            . 'Super Admin → Branding → ID Card Designs</div>'
+            . '</div>';
+    }
+}
+
 /* ─────────────────────────── render body ─────────────────────────── */
 
 $idDesignSide = (string)($idDesignSide ?? 'both');
@@ -194,7 +237,12 @@ $idDesignFieldsFor = static function (string $side) use ($design, $idDesignField
 
 $idDesignArt = static function (string $pathKey) use ($design): string {
     $path = trim((string)($design[$pathKey] ?? ''));
-    return $path !== '' ? htmlspecialchars($path, ENT_QUOTES, 'UTF-8') : '';
+    if ($path === '') {
+        return '';
+    }
+    // R2 CDN when the object is up there, local path otherwise.
+    $url = \App\Services\IdCardDesignService::artworkPublicUrl($path);
+    return htmlspecialchars($url !== '' ? $url : $path, ENT_QUOTES, 'UTF-8');
 };
 
 /** @param array<string,array<string,mixed>> $fields */
@@ -231,12 +279,8 @@ if ($idDesignSide !== 'front') {
         echo $idDesignOverlay($idDesignFieldsFor('back'), $idDesignValues);
         echo '</div>';
     } else {
-        // D2: back artwork is optional — the shared legacy back renders
-        // until one is uploaded (template untouched, $ID_CARD_SIDE selects
-        // the half we need; scope is restored right after).
-        $idDesignPrevSide = $ID_CARD_SIDE ?? '';
-        $ID_CARD_SIDE = 'back';
-        include __DIR__ . '/id_card_template_layout.php';
-        $ID_CARD_SIDE = $idDesignPrevSide;
+        // No legacy fallback: a professional bilingual panel explains
+        // that the back artwork is still pending (prints stay locked).
+        echo idCardDesignNotReadyHtml('back');
     }
 }

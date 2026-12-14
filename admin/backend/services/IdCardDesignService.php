@@ -93,31 +93,38 @@ final class IdCardDesignService
      * ================================================================ */
 
     /**
-     * Readiness snapshot for banners / API listings.
+     * Readiness snapshot for banners / API listings. A design counts as
+     * ready only when BOTH sides have artwork (front + back required).
      *
-     * @return array{available:bool, ready:bool, total:int, with_front:int, missing:list<string>}
+     * @return array{available:bool, ready:bool, total:int, with_front:int, with_back:int, missing:list<string>}
      */
     public static function readiness(\mysqli $conn): array
     {
         if (!self::tableExists($conn)) {
-            return ['available' => false, 'ready' => false, 'total' => 0, 'with_front' => 0, 'missing' => []];
+            return ['available' => false, 'ready' => false, 'total' => 0, 'with_front' => 0, 'with_back' => 0, 'missing' => []];
         }
         $total = 0;
         $withFront = 0;
+        $withBack = 0;
         $missing = [];
         try {
             $result = $conn->query(
-                'SELECT label_am, front_image_path FROM id_card_designs
+                'SELECT label_am, front_image_path, back_image_path FROM id_card_designs
                  WHERE is_active = 1
                  ORDER BY sort_order ASC, id ASC'
             );
             if ($result) {
                 while ($row = $result->fetch_assoc()) {
                     $total++;
-                    $path = trim((string)($row['front_image_path'] ?? ''));
-                    if ($path !== '') {
+                    $front = trim((string)($row['front_image_path'] ?? ''));
+                    $back = trim((string)($row['back_image_path'] ?? ''));
+                    if ($front !== '') {
                         $withFront++;
-                    } else {
+                    }
+                    if ($back !== '') {
+                        $withBack++;
+                    }
+                    if ($front === '' || $back === '') {
                         $missing[] = (string)$row['label_am'];
                     }
                 }
@@ -131,27 +138,29 @@ final class IdCardDesignService
             'ready' => $missing === [],
             'total' => $total,
             'with_front' => $withFront,
+            'with_back' => $withBack,
             'missing' => $missing,
         ];
     }
 
     /**
      * Hard gate: throws (→ 422) while any active design is missing its
-     * front artwork. No-op before sql/110 (legacy behaviour preserved).
+     * front OR back artwork. No-op before sql/110.
      *
      * @throws \DomainException
      */
     public static function assertReady(\mysqli $conn): void
     {
         if (!self::tableExists($conn)) {
-            return; // before sql/110 the legacy flow is untouched
+            return; // before sql/110 the migration-less flow is untouched
         }
         $missing = self::readiness($conn)['missing'];
         if ($missing !== []) {
             throw new \DomainException(
-                'ID card designs are not ready. Upload front artwork for: '
+                'ID card designs are not ready. Upload front and back artwork for: '
                 . implode(', ', $missing)
-                . ' (Super Admin → Branding → ID Card Designs).'
+                . ' (Super Admin → Branding → ID Card Designs). '
+                . 'ማተም ተገደበ — የመታወቂያ ካርድ ንድፍ አልተዘጋጀም።'
             );
         }
     }
@@ -513,12 +522,28 @@ final class IdCardDesignService
             @unlink($tmpOut);
             throw new \RuntimeException('Could not install the artwork file.');
         }
+
+        // CDN push (fail-open): when R2 is configured the artwork also
+        // goes to the CDN so card pages load fast. The local file stays
+        // the source of truth — a failed push only costs CDN speed, and
+        // artworkPublicUrl() falls back to the local path.
+        try {
+            MemberPhotoMediaService::storeKey(
+                $disk,
+                self::artworkR2Key($filename),
+                'image/' . ($ext === 'jpg' ? 'jpeg' : $ext)
+            );
+        } catch (\Throwable $error) {
+            error_log('IdCardDesignService R2 push failed: ' . $error->getMessage());
+        }
+
         return self::ARTWORK_DIR . '/' . $filename;
     }
 
     /**
      * Remove a stored artwork file. Only paths inside the design dir are
-     * ever unlinked (prefix check + no traversal).
+     * ever unlinked (prefix check + no traversal). The R2 object is
+     * deleted best-effort alongside the local copy.
      */
     public static function deleteArtwork(?string $webPath): void
     {
@@ -533,6 +558,54 @@ final class IdCardDesignService
         if (is_file($disk)) {
             @unlink($disk);
         }
+        try {
+            MemberPhotoMediaService::deleteKey(self::artworkR2Key(basename($webPath)));
+        } catch (\Throwable $error) {
+            error_log('IdCardDesignService R2 delete failed: ' . $error->getMessage());
+        }
+    }
+
+    /**
+     * R2 object key for an artwork file name (design_1_front.png →
+     * id_cards/designs/design_1_front.png).
+     */
+    public static function artworkR2Key(string $filename): string
+    {
+        return 'id_cards/designs/' . ltrim($filename, '/');
+    }
+
+    /**
+     * Public URL for a stored artwork web path: the R2 CDN when the
+     * object exists there (memoized HEAD per request), otherwise the
+     * local path — so deployments without R2, and artworks uploaded
+     * before R2 was wired, keep working unchanged.
+     */
+    public static function artworkPublicUrl(?string $webPath): string
+    {
+        $webPath = trim((string)$webPath);
+        if ($webPath === '') {
+            return '';
+        }
+        if (strpos($webPath, self::ARTWORK_DIR . '/') !== 0 || strpos($webPath, '..') !== false) {
+            return $webPath;
+        }
+        $filename = substr($webPath, (int)strrpos($webPath, '/') + 1);
+        if (class_exists('\\App\\Services\\MemberPhotoMediaService')
+            && MemberPhotoMediaService::isConfigured()
+        ) {
+            $key = self::artworkR2Key($filename);
+            static $r2Exists = [];
+            if (!array_key_exists($key, $r2Exists)) {
+                $r2Exists[$key] = MemberPhotoMediaService::headKey($key);
+            }
+            if ($r2Exists[$key]) {
+                $cdn = MemberPhotoMediaService::urlForKey($key);
+                if ($cdn !== '') {
+                    return $cdn;
+                }
+            }
+        }
+        return $webPath;
     }
 
     /* ================================================================
