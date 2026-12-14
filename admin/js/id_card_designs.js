@@ -127,8 +127,8 @@
         } else {
             b.className = 'idc-d-banner blocked';
             b.style.display = '';
-            b.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> ' + r.with_front + '/' + r.total +
-                ' designs ready — card printing is blocked until all front artworks are uploaded. Missing: ' +
+            b.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> ' + r.with_front + '/' + r.total + ' front · ' +
+                (r.with_back || 0) + '/' + r.total + ' back — card printing is blocked until EVERY design has front AND back artwork. Missing: ' +
                 esc((r.missing || []).join(', '));
         }
     }
@@ -144,12 +144,13 @@
         var g = $('idcDesignsGrid'); if (!g) { return; }
         g.innerHTML = S.designs.map(function (d) {
             var frontOk = !!d.front_image_path, backOk = !!d.back_image_path;
+            var state = !d.is_active ? 'inactive' : (frontOk && backOk ? 'ready' : (!frontOk ? 'needs front' : 'needs back'));
             return '<div class="idc-d-card" data-id="' + d.id + '">' +
                 '<div class="head"><b>' + esc(d.label_am) + '</b><span>' + esc(d.label_en) +
-                (d.is_default ? ' · default' : '') + (d.is_active ? '' : ' · inactive') + '</span></div>' +
+                (d.is_default ? ' · default' : '') + ' · ' + state + '</span></div>' +
                 '<div class="idc-d-thumbs">' +
                 thumb(d.front_image_path, frontOk ? 'Front ✓' : 'Front ✗', frontOk ? 'ok' : 'bad') +
-                thumb(d.back_image_path, backOk ? 'Back ✓' : 'Back optional', backOk ? 'ok' : 'opt') +
+                thumb(d.back_image_path, backOk ? 'Back ✓' : 'Back ✗', backOk ? 'ok' : 'bad') +
                 '</div>' +
                 '<div class="idc-d-meta"><div class="rules">' + ruleSummary(d) + '</div></div>' +
                 '<div class="idc-d-actions">' +
@@ -180,7 +181,7 @@
 
             '<div id="idcTabArt" class="idc-d-tabpane">' +
             '<div class="idc-d-upgrid">' + upCard('front') + upCard('back') + '</div>' +
-            '<div class="idc-d-savebar"><span class="status">Front artwork is required for printing; back artwork is optional (the shared back template prints until one is uploaded).</span></div>' +
+            '<div class="idc-d-savebar"><span class="status">Both front AND back artwork are required — each design must be fully configured before printing unlocks.</span></div>' +
             '</div>' +
 
             '<div id="idcTabFields" class="idc-d-tabpane" style="display:none">' +
@@ -214,12 +215,14 @@
     }
 
     function upCard(side) {
-        var label = side === 'front' ? 'Front artwork' : 'Back artwork (optional)';
+        var label = side === 'front' ? 'Front artwork' : 'Back artwork';
         return '<div class="idc-d-upcard" data-side="' + side + '">' +
             '<h4>' + label + '</h4>' +
             '<div class="hint">PNG, JPG or WebP · ratio 1011:638 (≈1.5846 ±2%) · min 1011×638 px · max 5 MB. ' +
-            'Stored resized to 2022×1276 for crisp 2× export.</div>' +
-            '<div class="idc-d-upprev" id="idcUpPrev_' + side + '"><span class="none">No artwork</span></div>' +
+            'Stored resized to 2022×1276 and served from the CDN for fast loading.</div>' +
+            '<div class="idc-d-upprev" id="idcUpPrev_' + side + '" title="Drop an image here or click to browse"><span class="none">Drop image here<br>or click to browse</span></div>' +
+            '<div class="idc-d-upprog" data-prog style="display:none"><i></i><span>0%</span></div>' +
+            '<div class="idc-d-uperr" data-err style="display:none"></div>' +
             '<div class="idc-d-uprow">' +
             '<button type="button" class="idc-d-btn primary" data-up="' + side + '">Upload…</button>' +
             '<button type="button" class="idc-d-btn ghost" data-clear="' + side + '">Clear</button>' +
@@ -274,33 +277,85 @@
         ['front', 'back'].forEach(function (side) {
             var box = $('idcUpPrev_' + side); if (!box) { return; }
             var path = side === 'front' ? S.cur.front_image_path : S.cur.back_image_path;
-            box.innerHTML = path ? '<img src="' + esc(path) + '" alt="">' : '<span class="none">No artwork</span>';
+            box.innerHTML = path ? '<img src="' + esc(path) + '" alt="">' : '<span class="none">Drop image here<br>or click to browse</span>';
         });
     }
 
     function checkArtwork(file) {
         return new Promise(function (resolve) {
-            if (file.size > MAX_BYTES) { resolve('Artwork must be 5 MB or smaller.'); return; }
+            if (file.size > MAX_BYTES) { resolve('Artwork must be 5 MB or smaller. / ሥዕሉ 5 MB ወይም ከዚያ በታች መሆን አለበት።'); return; }
             var url = URL.createObjectURL(file);
             var img = new Image();
             img.onload = function () {
                 URL.revokeObjectURL(url);
                 var w = img.naturalWidth, h = img.naturalHeight, r = w / h;
                 if (w < CANVAS_W || h < CANVAS_H) {
-                    resolve('Artwork must be at least ' + CANVAS_W + '×' + CANVAS_H + ' pixels (yours: ' + w + '×' + h + ').');
+                    resolve('Artwork must be at least ' + CANVAS_W + '×' + CANVAS_H + ' pixels (yours: ' + w + '×' + h + '). / ቢያንስ 1011×638 ፒክስል ያስፈልጋል።');
                     return;
                 }
                 if (Math.abs(r - ASPECT) > ASPECT_TOLERANCE) {
-                    resolve('Artwork aspect ratio is ' + r.toFixed(4) + ' (' + w + '×' + h + '). Upload an image matching the ID-card ratio 1011:638 (≈1.5846, ±2%).');
+                    resolve('Artwork aspect ratio is ' + r.toFixed(4) + ' (' + w + '×' + h + '). Upload an image matching the ID-card ratio 1011:638 (≈1.5846, ±2%). / የ1011:638 መጠን ያሟል የሚሆን ሥዕል ይምረጡ።');
                     return;
                 }
                 resolve(null);
             };
             img.onerror = function () {
                 URL.revokeObjectURL(url);
-                resolve('Invalid or corrupted image file. Use a valid PNG, JPG, or WebP image.');
+                resolve('Invalid or corrupted image file. Use a valid PNG, JPG, or WebP image. / ትክክለኛ የምስል ፋይል ይምረጡ።');
             };
             img.src = url;
+        });
+    }
+
+    function slotEl(side, sel) {
+        return document.querySelector('.idc-d-upcard[data-side="' + side + '"] ' + sel);
+    }
+    function setSlotErr(side, msg) {
+        var el = slotEl(side, '[data-err]'); if (!el) { return; }
+        el.textContent = msg || '';
+        el.style.display = msg ? '' : 'none';
+    }
+    function setSlotProg(side, pct) {
+        var el = slotEl(side, '[data-prog]'); if (!el) { return; }
+        if (pct === null) { el.style.display = 'none'; return; }
+        el.style.display = '';
+        el.querySelector('i').style.width = pct + '%';
+        el.querySelector('span').textContent = pct + '%';
+    }
+    function showLocalPreview(side, file) {
+        var box = $('idcUpPrev_' + side); if (!box) { return; }
+        var url = URL.createObjectURL(file);
+        box.innerHTML = '<img src="' + url + '" alt="">';
+        setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+    }
+
+    // XHR (not fetch) so the browser reports upload progress; the same
+    // JSON contract as post(): status/error + readiness + message.
+    function xhrUpload(side, file) {
+        return new Promise(function (resolve, reject) {
+            var fd = new FormData();
+            fd.append('csrf_token', CSRF);
+            fd.append('action', 'upload_artwork');
+            fd.append('design_id', String(S.cur.id));
+            fd.append('side', side);
+            fd.append('file', file);
+            var xhr = new XMLHttpRequest();
+            xhr.open('POST', '/admin/api_id_card_designs.php');
+            xhr.upload.onprogress = function (e) {
+                if (e.lengthComputable) { setSlotProg(side, Math.min(99, Math.round(e.loaded / e.total * 100))); }
+            };
+            xhr.onload = function () {
+                var d;
+                try { d = JSON.parse(xhr.responseText); }
+                catch (e) { reject(new Error('Server error (HTTP ' + xhr.status + ')')); return; }
+                if (xhr.status < 200 || xhr.status >= 300 || d.status === 'error') {
+                    reject(new Error(d.message || ('Upload failed (HTTP ' + xhr.status + ')')));
+                    return;
+                }
+                resolve(d);
+            };
+            xhr.onerror = function () { reject(new Error('Network error — check your connection and try again.')); };
+            xhr.send(fd);
         });
     }
 
@@ -308,22 +363,28 @@
         if (!S.cur || !file) { return; }
         guard(function () {
             return checkArtwork(file).then(function (err) {
-                if (err) { toast(err, false); return null; }
-                var fd = new FormData();
-                fd.append('action', 'upload_artwork');
-                fd.append('design_id', String(S.cur.id));
-                fd.append('side', side);
-                fd.append('file', file);
-                return post('/admin/api_id_card_designs.php', fd);
-            }).then(function (d) {
-                if (!d) { return; }
-                toast(d.message || 'Artwork uploaded.', true);
-                if (d.readiness) { S.readiness = d.readiness; renderBanner(); }
-                return refresh().then(function () {
-                    var fresh = S.designs.filter(function (x) { return String(x.id) === String(S.cur.id); })[0];
-                    if (fresh) { S.cur = fresh; }
-                    renderUpThumbs(); renderGrid();
-                });
+                if (err) {
+                    setSlotErr(side, err + ' / እባክዎ ትክክለኛ ሥዕል ይምረጡ።');
+                    toast(err, false);
+                    return null;
+                }
+                setSlotErr(side, '');
+                showLocalPreview(side, file);
+                setSlotProg(side, 0);
+                return xhrUpload(side, file).then(function (d) {
+                    setSlotProg(side, 100);
+                    toast(d.message || 'Artwork uploaded.', true);
+                    if (d.readiness) { S.readiness = d.readiness; renderBanner(); }
+                    return refresh().then(function () {
+                        var fresh = S.designs.filter(function (x) { return String(x.id) === String(S.cur.id); })[0];
+                        if (fresh) { S.cur = fresh; }
+                        renderUpThumbs(); renderGrid();
+                    });
+                }).catch(function (e) {
+                    setSlotErr(side, (e.message || 'Upload failed.') + ' / ስህተት — እንደገና ይሞክሩ።');
+                    renderUpThumbs();
+                    throw e;
+                }).finally(function () { setSlotProg(side, null); });
             });
         });
     }
@@ -340,11 +401,10 @@
             tier: 'medium',
             title: 'Clear the ' + side + ' artwork?',
             object: S.cur.label_en,
-            summary: 'The uploaded artwork image is deleted. The ' + (side === 'back' ? 'shared back template prints instead.' : 'design stops being print-ready and card printing stays blocked.'),
+            summary: 'The uploaded artwork image is deleted. This design stops being print-ready — card printing stays blocked until new artwork is uploaded.',
             intent: 'I want to clear this artwork',
-            consequences: ['The artwork file is removed from the server.', side === 'front'
-                ? 'Card printing remains blocked until artwork is uploaded again.'
-                : 'Cards show the shared legacy back until new artwork is uploaded.'],
+            consequences: ['The artwork file is removed from the server and the CDN copy is deleted.',
+                'Card printing remains blocked until ' + side + ' artwork is uploaded again.'],
             keeps: ['Field layout is kept.', 'Other designs are not touched.'],
             irreversible: true, phrase: 'CLEAR ARTWORK', confirmLabel: 'Clear artwork'
         }).then(function (ok) {
@@ -746,13 +806,26 @@
 
         Array.prototype.forEach.call(document.querySelectorAll('.idc-d-upcard'), function (card) {
             var side = card.getAttribute('data-side');
-            card.querySelector('[data-up]').onclick = function () { card.querySelector('[data-file]').click(); };
-            card.querySelector('[data-file]').onchange = function () {
+            var picker = card.querySelector('[data-file]');
+            var box = card.querySelector('.idc-d-upprev');
+            card.querySelector('[data-up]').onclick = function () { picker.click(); };
+            picker.onchange = function () {
                 var f = this.files && this.files[0];
                 this.value = '';
                 if (f) { uploadArtwork(side, f); }
             };
             card.querySelector('[data-clear]').onclick = function () { clearArtwork(side); };
+            if (box) {
+                box.onclick = function () { picker.click(); };
+                box.addEventListener('dragover', function (e) { e.preventDefault(); card.classList.add('drag'); });
+                box.addEventListener('dragleave', function () { card.classList.remove('drag'); });
+                box.addEventListener('drop', function (e) {
+                    e.preventDefault();
+                    card.classList.remove('drag');
+                    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+                    if (f) { uploadArtwork(side, f); }
+                });
+            }
         });
 
         $('idcSaveFields').onclick = saveFields;

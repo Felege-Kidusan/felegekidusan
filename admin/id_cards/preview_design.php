@@ -85,10 +85,6 @@ $idDesignCtx = [
     'layout' => $layout,
 ];
 
-// Legacy-back fallback (D2) reads these template variables directly.
-$issueDateEth = $idDesignCtx['issue_eth'];
-$expiryDateEth = $idDesignCtx['expiry_eth'];
-
 $idDesignSide = $side;
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');

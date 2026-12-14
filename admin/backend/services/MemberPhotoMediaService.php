@@ -488,11 +488,30 @@ final class MemberPhotoMediaService
      */
     public static function storeFile(string $localPath, string $storedPath, string $contentType = ''): bool
     {
-        if (!self::isConfigured() || !is_file($localPath)) {
+        if (!self::isConfigured()) {
             return false;
         }
         $key = self::keyFor($storedPath);
         if ($key === '') {
+            return false;
+        }
+        if ($contentType === '') {
+            $contentType = self::contentTypeForPath($storedPath);
+        }
+        return self::storeKey($localPath, $key, $contentType);
+    }
+
+    /**
+     * Server-side store by RAW R2 key (the generic primitive behind
+     * storeFile; also used by callers with their own key namespace —
+     * e.g. ID-card artwork uses id_cards/designs/...).
+     *
+     * @return bool true when the object is on R2
+     */
+    public static function storeKey(string $localPath, string $key, string $contentType = ''): bool
+    {
+        $key = ltrim($key, '/');
+        if (!self::isConfigured() || $key === '' || !is_file($localPath)) {
             return false;
         }
         $size = (int)@filesize($localPath);
@@ -500,13 +519,38 @@ final class MemberPhotoMediaService
             return false;
         }
         if ($contentType === '') {
-            $contentType = self::contentTypeForPath($storedPath);
+            $contentType = self::contentTypeForPath($key);
         }
         $url = self::presign('PUT', $key, 900, [
             'content-type' => $contentType,
             'content-length' => (string)$size,
         ]);
         return self::putFile($url, $localPath, $contentType, $size);
+    }
+
+    /**
+     * Public CDN URL for a RAW object key. Empty unless R2 is
+     * configured (callers keep their local path as the fallback).
+     */
+    public static function urlForKey(string $key): string
+    {
+        $key = ltrim($key, '/');
+        if ($key === '' || !self::isConfigured()) {
+            return '';
+        }
+        $base = self::publicBase();
+        return $base === '' ? '' : $base . '/' . $key;
+    }
+
+    /** Best-effort delete by RAW key (404 = already gone = success). */
+    public static function deleteKey(string $key): bool
+    {
+        $key = ltrim($key, '/');
+        if ($key === '' || !self::isConfigured()) {
+            return false;
+        }
+        $res = self::http('DELETE', self::presign('DELETE', $key, 120));
+        return $res['status'] >= 200 && $res['status'] < 300;
     }
 
     /**
@@ -547,8 +591,7 @@ final class MemberPhotoMediaService
         if ($key === '') {
             return false;
         }
-        $res = self::http('DELETE', self::presign('DELETE', $key, 120));
-        return $res['status'] >= 200 && $res['status'] < 300;
+        return self::deleteKey($key);
     }
 
     /**
