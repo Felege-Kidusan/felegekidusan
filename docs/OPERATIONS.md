@@ -293,3 +293,46 @@ The editor's upload hint repeats the ratio before upload; server errors state th
 - **Reassign categories / honorary:** `id_card_design_rules` rows (seeded for A/B/C + honorary); the API supports the position rules, category/honorary seeds live in `sql/110`.
 - **Printing is blocked?** Check the readiness banner in Branding and the viewer banner (it lists the missing designs per side). Generation failures show the same list as a 422 page. The viewer, when a member's design is not configured, shows a bilingual "ID card not configured" panel — never the old card.
 - **Legacy designer removed** (scope decision 2026-12-13): the slider designer, the global Card background upload and every legacy render fallback are gone. Per-design artwork in the ID Card Designs manager is the only design surface; the pinned legacy files (`id_card_template_layout.php`, `id_card_designer.js`, `preview.php`, `print_template.php`) remain on disk for their own tests but are no longer linked from the dashboard or viewer.
+
+### 8.5 Batch printing — A4 PVC sheets (5 members per sheet)
+
+Print system plan: `docs/ID_CARD_PRINT_SYSTEM_PLAN.md`. Entry point: HR Dashboard →
+ID Cards → **Print** tab (roles: super_admin / school_admin / hr_dept). Data:
+`sql/111_id_card_print_jobs.sql` (`members.id_card_printed_at`, `id_card_print_jobs`,
+`id_card_print_job_members`). One A4 sheet = 5 members = 10 faces in a 2×5 grid —
+front left, **back printed mirrored**; after cutting, flip the right-hand (back) piece
+left-to-right onto its front and it lands exactly aligned (CR80: 85.6 × 54.0 mm).
+
+**Calibration (every new paper stock / printer):**
+
+1. Print tab → **Test sheet (calibration)** on plain paper. Measure the printed
+   100 mm ruler line: it must be exactly 100 mm, and every card frame must be
+   **85.6 mm** wide. If not, the dialog is scaling — fix step 2 before touching PVC.
+2. Print dialog: **A4 · Portrait · Scale 100% / Actual Size · Margins: None ·
+   Background graphics: ON** — never "Fit to page". Use the browser's own print
+   dialog (some system dialogs silently shrink to fit the printable area).
+3. Paper type **Photo / Thick**, quiet mode ON, print density −20 % if ink smears
+   (Epson L-series / inkjet PVC). Print **single-sided** on the coated side only.
+
+**The run:**
+
+1. Select members in the Print tab (selection persists across pages/searches) →
+   **Generate print package** → confirm → one PDF downloads and the members are
+   stamped printed (or **Mark selected as printed** for cards printed elsewhere).
+2. Dry **10–15 minutes** (inkjet PVC) — never stack wet sheets; let them cure
+   before laminating or boxing.
+3. Cut on the dashed trim lines (a guillotine beats scissors; cut all sheets the
+   same way first, then rotate). Each row = one member: front left, back right.
+4. Join: flip the **right (back) piece left-to-right** onto its front (mirror of a
+   mirror reads correctly), fold-mount or laminate (125 µ pouch — cut the card out
+   BEFORE pouching), round corners 3 mm, punch top-centre for lanyards.
+5. **Manifest CSV** maps member codes to sheet numbers; the PDF footer repeats
+   sheet n/N + codes so a loose sheet is never mixed up.
+
+**Troubleshooting:** white edge after cutting → increase bleed (Sheet settings,
+0/1/2 mm) and recut closer to the art edge; card too small/large → you are not at
+100% (re-run the test sheet); back upside-down or reversed → you re-printed the
+back without the mirror (always generate through the Print tab, never reprint a
+single side by hand); blurry QR → capture scale must stay at 1 (= 300 DPI), do not
+"improve" it in the dialog. Ethiopian script must render in the Ethiopic font —
+the dashboard loads `id_card.css` + Noto Sans Ethiopic for exactly this reason.
