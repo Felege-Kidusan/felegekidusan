@@ -115,13 +115,16 @@ try {
                 $row['is_default'] = (int)$row['is_default'];
                 $row['front_fields'] = IdCardDesignService::fieldsFor($row, 'front');
                 $row['back_fields'] = IdCardDesignService::fieldsFor($row, 'back');
-                // Artwork thumbs load from the R2 CDN when the object is
-                // up there (local path otherwise — see artworkPublicUrl).
+                // Artwork thumbs load from the R2 CDN when configured;
+                // *_local keeps the raw path for the browser-side onerror
+                // fallback (see artworkPublicUrl).
+                $row['front_image_local'] = (string)($row['front_image_path'] ?? '');
+                $row['back_image_local'] = (string)($row['back_image_path'] ?? '');
                 $row['front_image_path'] = IdCardDesignService::artworkPublicUrl(
-                    (string)($row['front_image_path'] ?? '')
+                    $row['front_image_local']
                 );
                 $row['back_image_path'] = IdCardDesignService::artworkPublicUrl(
-                    (string)($row['back_image_path'] ?? '')
+                    $row['back_image_local']
                 );
                 $row['rules'] = ['positions' => [], 'category' => [], 'honorary' => false];
                 $designs[(int)$row['id']] = $row;

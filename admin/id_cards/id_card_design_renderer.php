@@ -240,9 +240,26 @@ $idDesignArt = static function (string $pathKey) use ($design): string {
     if ($path === '') {
         return '';
     }
-    // R2 CDN when the object is up there, local path otherwise.
+    // R2 CDN when configured, local path otherwise.
     $url = \App\Services\IdCardDesignService::artworkPublicUrl($path);
     return htmlspecialchars($url !== '' ? $url : $path, ENT_QUOTES, 'UTF-8');
+};
+
+$idDesignLocal = static function (string $pathKey) use ($design): string {
+    $path = trim((string)($design[$pathKey] ?? ''));
+    return $path !== '' ? htmlspecialchars($path, ENT_QUOTES, 'UTF-8') : '';
+};
+
+// Browser-side safety net: when the display URL is not the file on
+// this server (CDN), an onerror swap loads the local copy — a broken
+// image can never reach the screen (and exports pre-swap to local in
+// the view's onclone, keeping the canvas same-origin).
+$idDesignFallback = static function (string $display, string $local): string {
+    if ($display === '' || $local === '' || $display === $local) {
+        return '';
+    }
+    return ' data-local="' . $local . '"'
+        . ' onerror="this.onerror=null;this.src=this.getAttribute(\'data-local\');"';
 };
 
 /** @param array<string,array<string,mixed>> $fields */
@@ -261,7 +278,8 @@ if ($idDesignSide !== 'back') {
     $art = $idDesignArt('front_image_path');
     echo '<div class="id-card-template id-design id-front" style="position:relative;width:1011px;height:638px;overflow:hidden;">';
     if ($art !== '') {
-        echo '<img class="id-design-art" src="' . $art . '" alt=""'
+        echo '<img class="id-design-art" src="' . $art . '"'
+            . $idDesignFallback($art, $idDesignLocal('front_image_path')) . ' alt=""'
             . ' style="position:absolute;left:0;top:0;width:1011px;height:638px;display:block;">';
     } else {
         echo '<div style="position:absolute;left:0;top:0;width:1011px;height:638px;background:#f3e6c4;"></div>';
@@ -274,7 +292,8 @@ if ($idDesignSide !== 'front') {
     $art = $idDesignArt('back_image_path');
     if ($art !== '') {
         echo '<div class="id-card-template id-design id-back" style="position:relative;width:1011px;height:638px;overflow:hidden;">';
-        echo '<img class="id-design-art" src="' . $art . '" alt=""'
+        echo '<img class="id-design-art" src="' . $art . '"'
+            . $idDesignFallback($art, $idDesignLocal('back_image_path')) . ' alt=""'
             . ' style="position:absolute;left:0;top:0;width:1011px;height:638px;display:block;">';
         echo $idDesignOverlay($idDesignFieldsFor('back'), $idDesignValues);
         echo '</div>';

@@ -280,7 +280,7 @@ Design doc: [`ID_CARD_DESIGNS_V2_DESIGN.md`](ID_CARD_DESIGNS_V2_DESIGN.md). Five
 
 The editor's upload hint repeats the ratio before upload; server errors state the exact required ratio. The uploader is drag-and-drop with a live progress bar, an instant thumbnail preview and bilingual (English + Amharic) inline validation errors.
 
-**Storage (local + R2 CDN):** every upload is written to the local design directory (source of truth) **and** pushed to Cloudflare R2 under `id_cards/designs/…` when `MEZMUR_MEDIA_*` is configured (same bucket as member photos, §2.5). Artwork URLs resolve through `IdCardDesignService::artworkPublicUrl()` — CDN first (memoized HEAD per request), local path as the fallback — so deployments without R2, and artworks uploaded before R2 was wired, keep working unchanged. R2 push/delete failures are logged and never fail the upload.
+**Storage (local + R2 CDN):** every upload is written to the local design directory (source of truth) **and** pushed to Cloudflare R2 under `id_cards/designs/…` when `MEZMUR_MEDIA_*` is configured (same bucket as member photos, §2.5). Artwork URLs resolve through `IdCardDesignService::artworkPublicUrl()` — CDN when R2 is configured (same unconditional contract as member photos), local path otherwise — and **every artwork `<img>` carries a browser-side `onerror` swap to the local copy**, so a CDN miss can never show a broken image. PNG/PDF export pre-swaps the clone to the local file (same-origin canvas). R2 push/delete failures are logged and never fail the upload. The directory `.htaccess` serves image files and denies script execution (same pattern as `assets/qr/`) — never deny `jpg|png|webp` there (that 403'd every artwork once).
 
 ### 8.3 Directories and permissions
 

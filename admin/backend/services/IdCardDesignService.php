@@ -575,10 +575,13 @@ final class IdCardDesignService
     }
 
     /**
-     * Public URL for a stored artwork web path: the R2 CDN when the
-     * object exists there (memoized HEAD per request), otherwise the
-     * local path — so deployments without R2, and artworks uploaded
-     * before R2 was wired, keep working unchanged.
+     * Public URL for a stored artwork web path: the R2 CDN when R2 is
+     * configured (same unconditional contract as MemberPhotoMediaService::
+     * publicUrl for photos — no per-request probing), otherwise the
+     * local path. Artwork <img> tags carry data-local + an onerror swap,
+     * so a CDN miss (artwork pushed before R2 was wired, a failed push,
+     * or a prefix the public domain does not serve) always falls back
+     * to the local copy.
      */
     public static function artworkPublicUrl(?string $webPath): string
     {
@@ -593,16 +596,9 @@ final class IdCardDesignService
         if (class_exists('\\App\\Services\\MemberPhotoMediaService')
             && MemberPhotoMediaService::isConfigured()
         ) {
-            $key = self::artworkR2Key($filename);
-            static $r2Exists = [];
-            if (!array_key_exists($key, $r2Exists)) {
-                $r2Exists[$key] = MemberPhotoMediaService::headKey($key);
-            }
-            if ($r2Exists[$key]) {
-                $cdn = MemberPhotoMediaService::urlForKey($key);
-                if ($cdn !== '') {
-                    return $cdn;
-                }
+            $cdn = MemberPhotoMediaService::urlForKey(self::artworkR2Key($filename));
+            if ($cdn !== '') {
+                return $cdn;
             }
         }
         return $webPath;
