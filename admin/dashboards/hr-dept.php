@@ -295,6 +295,12 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
     <script src="/admin/js/danger_confirm.js?v=20261022dc4"></script>
     <link rel="stylesheet"
           href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" integrity="sha384-/o6I2CkkWC//PSjvWC/eYN7l3xM3tJm8ZzVkCOfp//W05QcE3mlGskpoHB6XqI+B" crossorigin="anonymous"/>
+    <!-- ID card PRINT capture: the card must rasterize with the exact
+         look of view_id_card.php exports — same stylesheet (border,
+         radius, size) and the same Ethiopic font. -->
+    <link rel="stylesheet" href="/admin/css/id_card.css?v=20260823c">
+    <link rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;700;900&display=swap">
 
     <style>
         /* Form Theme Overrides */
@@ -2349,6 +2355,7 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
 <script src="/admin/js/new-members.js?v=20261022r" defer></script>
 <script src="/frontend/js/member-picker.js?v=20261022p" defer></script>
 <script src="/admin/js/id-card-directory.js?v=20261022r" defer></script>
+<script src="/admin/js/id_card_print.js?v=20261214a" defer></script>
 <script src="/admin/js/archive-members.js" defer></script>
 
             <!-- ARCHIVE -->
@@ -2418,6 +2425,20 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
             </button>
         </div>
 
+        <!-- ═══ ID CARD TABS — Directory (existing) · Print (batch A4
+             sheets, 5 members = front|back pairs) · Analytics ═══ -->
+        <div id="idCardTabs" class="flex flex-wrap gap-1 mb-4 border-b border-slate-200" role="tablist">
+            <button type="button" role="tab" data-idc-tab="directory" aria-selected="true"
+                    class="px-4 py-2 -mb-px border-b-2 border-blue-600 text-blue-700 font-bold text-xs">Directory</button>
+            <button type="button" role="tab" data-idc-tab="print" aria-selected="false"
+                    class="px-4 py-2 -mb-px border-b-2 border-transparent text-slate-500 hover:text-slate-700 text-xs font-semibold">Print</button>
+            <button type="button" role="tab" data-idc-tab="analytics" aria-selected="false"
+                    class="px-4 py-2 -mb-px border-b-2 border-transparent text-slate-500 hover:text-slate-700 text-xs font-semibold">Analytics
+                <span class="ml-1 text-[9px] uppercase bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">beta</span></button>
+        </div>
+
+        <div id="idc-tab-directory" class="idc-tab-pane">
+
         <div class="flex flex-col sm:flex-row gap-2 mb-4">
             <input autocomplete="off" type="search" inputmode="search" id="idCardMemberSearch" name="fkss_card_search"
                    data-form-type="other" data-1p-ignore
@@ -2443,6 +2464,180 @@ if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
             </table>
         </div>
         <div id="idCardMembersPagination" class="mt-3 flex items-center justify-between gap-3" aria-live="polite"></div>
+        </div><!-- /idc-tab-directory -->
+
+        <!-- ══════════════════════════════════════════════════════════
+             PRINT TAB — multi-select members, one A4 sheet = 5 members
+             (front | mirrored back side by side). Geometry from
+             IdCardPrintSheet::layout(); pipeline in id_card_print.js.
+        ══════════════════════════════════════════════════════════ -->
+        <div id="idc-tab-print" class="idc-tab-pane hidden">
+
+            <div id="idcPrintBanner"
+                 class="hidden mb-3 bg-amber-50 border border-amber-300 text-amber-800 px-3 py-2 rounded-xl text-xs font-semibold"></div>
+
+            <div class="flex flex-col sm:flex-row gap-2 mb-3 flex-wrap">
+                <input autocomplete="off" type="text" inputmode="search" id="printMemberSearch"
+                       name="fkss_card_print_search" data-form-type="other" data-1p-ignore
+                       class="flex-1 min-w-[180px] px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                       placeholder="Search members to print — name or code">
+                <select id="printStatusFilter"
+                        class="px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-white">
+                    <option value="">Print: all</option>
+                    <option value="pending" selected>Pending only</option>
+                    <option value="printed">Printed only</option>
+                </select>
+                <select id="printCardFilter"
+                        class="px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-white">
+                    <option value="generated" selected>Cards generated</option>
+                    <option value="all">All eligible</option>
+                </select>
+            </div>
+
+            <div id="printTray"
+                 class="hidden mb-3 items-center gap-3 bg-blue-50 border border-blue-200 px-3 py-2 rounded-xl text-xs font-semibold text-blue-800 flex-wrap">
+                <i class="fa-solid fa-layer-group"></i>
+                <span><span id="printTrayCount">0</span> selected</span>
+                <button type="button" id="printTrayClear"
+                        class="text-blue-600 underline hover:text-blue-900">Clear</button>
+                <span class="text-blue-500 font-normal">Kept across pages and searches · በመለያዎች መካከል ይቀመጣል።</span>
+            </div>
+
+            <div class="overflow-x-auto border rounded-lg">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
+                        <tr>
+                            <th class="px-3 py-3" title="Select all visible">
+                                <input type="checkbox" id="printSelectAll" class="w-4 h-4 align-middle cursor-pointer">
+                            </th>
+                            <th class="px-3 py-3 font-medium">Member Name</th>
+                            <th class="px-3 py-3 font-medium">Code</th>
+                            <th class="px-3 py-3 font-medium">Type</th>
+                            <th class="px-3 py-3 font-medium">Card</th>
+                            <th class="px-3 py-3 font-medium">Print status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="printMembersBody" class="divide-y divide-slate-100 text-sm text-slate-700">
+                        <tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Loading printable members…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div id="printMembersPagination" class="mt-3 flex items-center justify-between gap-3" aria-live="polite"></div>
+
+            <div class="flex flex-wrap gap-2 mt-4">
+                <button type="button" id="btnGeneratePackage" disabled
+                        class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i class="fa-solid fa-print"></i> Generate print package
+                </button>
+                <button type="button" id="btnMarkPrinted" disabled
+                        class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i class="fa-solid fa-check"></i> Mark selected as printed
+                </button>
+                <button type="button" id="btnManifest" disabled
+                        class="border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i class="fa-solid fa-file-csv"></i> Manifest CSV
+                </button>
+                <button type="button" id="btnTestSheet"
+                        class="border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold">
+                    <i class="fa-solid fa-ruler-horizontal"></i> Test sheet (calibration)
+                </button>
+            </div>
+
+            <div id="printProgress" class="hidden mt-3">
+                <div class="text-xs font-semibold text-slate-600 mb-1"><span id="printProgressLabel">Working…</span></div>
+                <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                    <div id="printProgressBar" class="bg-blue-600 h-2 rounded-full transition-all" style="width:0%"></div>
+                </div>
+            </div>
+
+            <details class="mt-4 border border-slate-200 rounded-xl p-3">
+                <summary class="text-xs font-bold cursor-pointer text-slate-700">Sheet settings · ወረቀት ቅንብሮች</summary>
+                <div class="flex flex-wrap gap-4 mt-3 text-xs font-semibold text-slate-600 items-center">
+                    <label class="flex items-center gap-1">Bleed
+                        <select id="printBleed" class="px-2 py-1 border border-slate-200 rounded-lg bg-white">
+                            <option value="0">0 mm</option>
+                            <option value="1" selected>1 mm</option>
+                            <option value="2">2 mm</option>
+                        </select>
+                    </label>
+                    <label class="flex items-center gap-1">
+                        <input type="checkbox" id="printMarks" checked class="w-4 h-4 align-middle"> Cut lines
+                        <span class="text-slate-400 font-normal">(dashed trim outline)</span>
+                    </label>
+                    <label class="flex items-center gap-1">
+                        <input type="checkbox" id="printFooter" checked class="w-4 h-4 align-middle"> Sheet footer
+                        <span class="text-slate-400 font-normal">(sheet n/N + member codes)</span>
+                    </label>
+                </div>
+                <p class="text-[11px] text-slate-400 mt-2">
+                    Bleed grows the artwork past the cut line, so a hand-cut slip never shows white.
+                    Remember: A4 · Portrait · 100% / Actual Size · Margins: None · Background graphics ON.
+                </p>
+            </details>
+
+            <details id="printInstructions" class="mt-3 border border-slate-200 rounded-xl p-3">
+                <summary class="text-xs font-bold cursor-pointer text-slate-700">How to print · እንዴት ማተም ይቻላል</summary>
+                <ol class="text-xs text-slate-600 mt-2 space-y-1 list-decimal ml-5">
+                    <li>Print the <strong>Test sheet</strong> on plain paper first — measure the 100 mm line; every card must be <strong>85.6 mm</strong> wide.</li>
+                    <li>Print at <strong>100% / Actual Size</strong> — never "Fit to page". <strong>Margins: None</strong>. <strong>Background graphics: ON</strong>.</li>
+                    <li>Print <strong>single-sided</strong> on the inkjet-coated side of the A4 PVC sheet (paper type Photo/Thick, quiet mode on).</li>
+                    <li>Let the ink dry <strong>10–15 minutes</strong> — never stack wet sheets.</li>
+                    <li>Cut on the dashed trim lines (guillotine recommended). Each row = one member: <strong>front left, back right</strong>.</li>
+                    <li>Flip the <strong>right (back) piece left-to-right</strong> onto its front, mount or laminate, then round the corners (3 mm).</li>
+                </ol>
+                <ol class="text-xs text-slate-500 mt-3 space-y-1 list-decimal ml-5">
+                    <li>በመጀመሪያ የሰው ሰራሽ ወረቀት ላይ <strong>የሙከራ ወረቀት</strong> ይትጠናቀቁ — 100 ሚሜትር መለኪያውን ይፈትሱ፤ እያንዳንዱ ካርድ <strong>85.6 ሚሜትር</strong> መሆን አለበት።</li>
+                    <li>በ <strong>100% / Actual Size</strong> ይትጠናቀቁ — "Fit to page" አይጠቀሙ፤ <strong>Margins: None</strong>፣ <strong>Background graphics: ON</strong>።</li>
+                    <li>በአንድ ጎን በማንኛውም A4 PVC ወረቀት ላይ በ coating ያለውን ጭፍኛ በኩል ይትጠናቀቁ።</li>
+                    <li>ብርሃን ቆሻሻውን <strong>10–15 ደቂቃ</strong> ያድቅቁ፤ እስኪደቅ አይተጉ።</li>
+                    <li>በተጠቀሰው መስመር ላይ ይቁረጡ — እያንዳንዱ ረድፍ አባል ነው፤ <strong>ፊት ቀኝ፣ ጀርባ ግራ</strong>።</li>
+                    <li><strong>የጀርባውን አዶ (ቀኝ) በግራ ለማገጣጠም ይቀልፉ</strong>፤ ከዚያ ይሰለቁ ወይም ይጠቀሙ።</li>
+                </ol>
+            </details>
+        </div><!-- /idc-tab-print -->
+
+        <!-- ══════════════════════════════════════════════════════════
+             ANALYTICS TAB (beta) — KPIs, status doughnut, per-design
+             distribution (resolver precedence), jobs/month, job log.
+        ══════════════════════════════════════════════════════════ -->
+        <div id="idc-tab-analytics" class="idc-tab-pane hidden">
+            <div id="idcKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4"></div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+                <div class="panel p-3">
+                    <h4 class="text-xs font-bold text-slate-700 mb-2">Card status · ሁኔታ</h4>
+                    <canvas id="idcChartStatus" height="220"></canvas>
+                </div>
+                <div class="panel p-3">
+                    <h4 class="text-xs font-bold text-slate-700 mb-2">Members per design · በንድፍ</h4>
+                    <canvas id="idcChartDesigns" height="220"></canvas>
+                </div>
+                <div class="panel p-3">
+                    <h4 class="text-xs font-bold text-slate-700 mb-2">Print jobs / month · ለሚታተሙ</h4>
+                    <canvas id="idcChartJobs" height="220"></canvas>
+                </div>
+            </div>
+
+            <div class="panel p-3">
+                <h4 class="text-xs font-bold text-slate-700 mb-2">Recent print jobs · የሚታተሙ ሥራዎች</h4>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                        <thead class="text-slate-500 uppercase">
+                            <tr>
+                                <th class="px-3 py-2 font-medium">When</th>
+                                <th class="px-3 py-2 font-medium">Operator</th>
+                                <th class="px-3 py-2 font-medium text-center">Members</th>
+                                <th class="px-3 py-2 font-medium text-center">Sheets</th>
+                                <th class="px-3 py-2 font-medium text-center">Bleed</th>
+                            </tr>
+                        </thead>
+                        <tbody id="idcRecentJobs" class="text-slate-600">
+                            <tr><td colspan="5" class="px-3 py-4 text-center text-slate-400">Loading…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div><!-- /idc-tab-analytics -->
     </div>
 </section>
 <!-- ID CARD SECTION END -->
