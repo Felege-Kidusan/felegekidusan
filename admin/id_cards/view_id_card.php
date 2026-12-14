@@ -353,6 +353,15 @@ $idDesignCtx = [
         // member_code never reaches the script unescaped (SEC-01).
         const memberCode = <?= json_encode($filename, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         
+        // CDN artwork → local copy inside the html2canvas clone: the
+        // canvas must stay same-origin (useCORS/allowTaint:false), and
+        // the local file is the source of truth anyway.
+        function swapArtworkToLocal(doc) {
+            Array.prototype.forEach.call(doc.querySelectorAll('.id-design-art[data-local]'), function (img) {
+                img.setAttribute('src', img.getAttribute('data-local'));
+            });
+        }
+
         // Helper to get the correct element from the HIDDEN container
         function getExportElement(side) {
             const container = document.getElementById('export-container');
@@ -379,6 +388,7 @@ $idDesignCtx = [
                         container.style.left = '0';
                         container.style.top = '0';
                     }
+                    swapArtworkToLocal(clonedDoc);
                 }
             }).then(canvas => {
                 const link = document.createElement('a');
@@ -399,7 +409,8 @@ $idDesignCtx = [
             const backEl = getExportElement('back');
 
             try {
-                const opts = { scale: 2, useCORS: true, allowTaint: false, backgroundColor: "#f3e6c4", width: 1011, height: 638, logging: false };
+                const opts = { scale: 2, useCORS: true, allowTaint: false, backgroundColor: "#f3e6c4", width: 1011, height: 638, logging: false,
+                    onclone: function (clonedDoc) { swapArtworkToLocal(clonedDoc); } };
 
                 const frontCanvas = await html2canvas(frontEl, opts);
                 pdf.addImage(frontCanvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 85.6, 54);

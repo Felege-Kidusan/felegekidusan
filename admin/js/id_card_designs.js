@@ -133,9 +133,17 @@
         }
     }
 
-    function thumb(path, tag, tagClass) {
+    // Browser-side safety net: when the src is the CDN copy, an onerror
+    // swap loads the local file — a broken image can never be shown.
+    function fbAttr(path, local) {
+        if (!local || local === path) { return ''; }
+        return ' data-local="' + esc(local) + '"' +
+            ' onerror="this.onerror=null;this.src=this.getAttribute(\'data-local\');"';
+    }
+
+    function thumb(path, tag, tagClass, local) {
         var inner = path
-            ? '<img src="' + esc(path) + '" alt="">'
+            ? '<img src="' + esc(path) + '"' + fbAttr(path, local) + ' alt="">'
             : '<span class="none">No artwork</span>';
         return '<div class="idc-d-thumb">' + inner + '<span class="tag ' + tagClass + '">' + tag + '</span></div>';
     }
@@ -149,8 +157,8 @@
                 '<div class="head"><b>' + esc(d.label_am) + '</b><span>' + esc(d.label_en) +
                 (d.is_default ? ' · default' : '') + ' · ' + state + '</span></div>' +
                 '<div class="idc-d-thumbs">' +
-                thumb(d.front_image_path, frontOk ? 'Front ✓' : 'Front ✗', frontOk ? 'ok' : 'bad') +
-                thumb(d.back_image_path, backOk ? 'Back ✓' : 'Back ✗', backOk ? 'ok' : 'bad') +
+                thumb(d.front_image_path, frontOk ? 'Front ✓' : 'Front ✗', frontOk ? 'ok' : 'bad', d.front_image_local) +
+                thumb(d.back_image_path, backOk ? 'Back ✓' : 'Back ✗', backOk ? 'ok' : 'bad', d.back_image_local) +
                 '</div>' +
                 '<div class="idc-d-meta"><div class="rules">' + ruleSummary(d) + '</div></div>' +
                 '<div class="idc-d-actions">' +
@@ -277,7 +285,10 @@
         ['front', 'back'].forEach(function (side) {
             var box = $('idcUpPrev_' + side); if (!box) { return; }
             var path = side === 'front' ? S.cur.front_image_path : S.cur.back_image_path;
-            box.innerHTML = path ? '<img src="' + esc(path) + '" alt="">' : '<span class="none">Drop image here<br>or click to browse</span>';
+            var local = side === 'front' ? S.cur.front_image_local : S.cur.back_image_local;
+            box.innerHTML = path
+                ? '<img src="' + esc(path) + '"' + fbAttr(path, local) + ' alt="">'
+                : '<span class="none">Drop image here<br>or click to browse</span>';
         });
     }
 

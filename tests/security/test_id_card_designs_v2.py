@@ -209,12 +209,14 @@ class IdCardDesignsV2ServiceTests(unittest.TestCase):
         # memoized HEAD, falling back to the local path.
         self.assertIn("MemberPhotoMediaService::storeKey(", self.svc)
         self.assertIn("MemberPhotoMediaService::deleteKey(", self.svc)
-        self.assertIn("MemberPhotoMediaService::headKey(", self.svc)
         self.assertIn("MemberPhotoMediaService::urlForKey(", self.svc)
         self.assertIn("function artworkPublicUrl(", self.svc)
         self.assertIn("id_cards/designs/", self.svc)
-        # The manager list resolves artwork URLs the same way.
+        # The manager list resolves artwork URLs the same way and keeps
+        # the raw path for the browser-side onerror fallback.
         self.assertIn("IdCardDesignService::artworkPublicUrl(", self.api)
+        self.assertIn("front_image_local", self.api)
+        self.assertIn("back_image_local", self.api)
 
     # ── SVC-06: sanitization contract ──────────────────────────────
     def test_sanitize_fields_gates_and_clamps(self):
@@ -362,10 +364,13 @@ class IdCardDesignsV2RbacAndAssetTests(unittest.TestCase):
         )
 
     # ── AST-01 ─────────────────────────────────────────────────────
-    def test_artwork_htaccess_denies_execution_and_listing(self):
+    def test_artwork_htaccess_serves_images_but_denies_execution(self):
+        # Regression: the original FilesMatch DENIED jpg|png|webp, so every
+        # uploaded artwork 403'd and the editor showed a broken-image icon.
         self.assertIn("Options -ExecCGI -Indexes", self.htaccess)
-        self.assertIn('<FilesMatch "\\.(jpg|jpeg|png|webp|gif)$">', self.htaccess)
+        self.assertIn("(php|phtml|phar|cgi|pl|py|sh|htaccess)", self.htaccess)
         self.assertIn("Require all denied", self.htaccess)
+        self.assertNotIn("(jpg|jpeg|png|webp|gif)", self.htaccess)
 
     def test_artwork_gitignore_keeps_htaccess_tracked(self):
         self.assertIn("admin/id_cards/assets/designs/*", self.gitignore)
@@ -510,6 +515,9 @@ class IdCardDesignsV2GateTests(unittest.TestCase):
         self.assertIn("$idDesignFront = $idDesignRow !== null", self.view)
         # Unrenderable member → professional bilingual panel, never a card.
         self.assertIn("idCardDesignNotReadyHtml('member')", self.view)
+        # Exports pre-swap CDN artwork to the local copy (same-origin canvas).
+        self.assertIn("function swapArtworkToLocal(doc)", self.view)
+        self.assertEqual(self.view.count("swapArtworkToLocal(clonedDoc)"), 2)
         # R2 photo resolution stays BEFORE the renderer branch (order pin).
         self.assertLess(
             self.view.index("MemberPhotoMediaService::publicUrl"),
@@ -560,8 +568,13 @@ class IdCardDesignsV2RendererTests(unittest.TestCase):
         self.assertIn("idCardDesignNotReadyHtml('back')", self.renderer)
         self.assertIn("function_exists('idCardDesignNotReadyHtml')", self.renderer)
         self.assertIn("የመታወቂያ ካርድ አልተዘጋጀም", self.renderer)
-        # Artwork URLs resolve through the R2-aware helper.
+        # Artwork URLs resolve through the R2-aware helper, and every
+        # artwork <img> can fall back to the local file in the browser.
         self.assertIn("IdCardDesignService::artworkPublicUrl($path)", self.renderer)
+        self.assertIn("data-local=", self.renderer)
+        self.assertIn("onerror=", self.renderer)
+        self.assertIn("$idDesignLocal", self.renderer)
+        self.assertIn("$idDesignFallback", self.renderer)
         # Double-include safe (view includes the renderer twice per page).
         self.assertIn("function_exists('idCardDesignValues')", self.renderer)
         self.assertIn("function_exists('idCardDesignFieldHtml')", self.renderer)
@@ -613,6 +626,10 @@ class IdCardDesignsV2ManagerUiTests(unittest.TestCase):
         self.assertIn("data-prog", self.js)
         self.assertIn("data-err", self.js)
         self.assertIn("/ እባክዎ ትክክለኛ ሥዕል ይምረጡ።", self.js)
+        # Broken-image safety net: thumbs swap CDN → local on error.
+        self.assertIn("function fbAttr(path, local)", self.js)
+        self.assertIn("data-local=", self.js)
+        self.assertIn("onerror=", self.js)
         # Per-design independent states on the grid cards.
         self.assertIn("needs front", self.js)
         self.assertIn("needs back", self.js)
