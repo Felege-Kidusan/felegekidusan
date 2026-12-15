@@ -369,9 +369,54 @@ class TelegramRegistrationFoundationTests(unittest.TestCase):
         self.assertIn("candidate_cap'=>10", api)
         self.assertIn("Request changes", page)
         self.assertIn("Mark duplicate", page)
-        self.assertNotIn('value="approved"', page)
+        form_start = page.index('<form id="reviewForm">')
+        review_form = page[form_start:page.index('</form>', form_start)]
+        self.assertNotIn('value="approved"', review_form)
+        self.assertNotIn('<option', review_form)
+        self.assertNotIn('<select name="decision"', page)
         review_case = api[api.index("case 'review_decide'"):api.index("case 'audit'")]
         self.assertNotRegex(review_case, r"INSERT\s+INTO\s+members")
+
+    def test_pending_counts_respect_decision_verdicts_and_queue_has_decision_filter(self):
+        api = (ROOT / "admin/api_telegram_registration.php").read_text(encoding="utf-8")
+        page = (ROOT / "admin/telegram_registration.php").read_text(encoding="utf-8")
+        # Overview "Submitted drafts" + analytics "Pending approval" must exclude
+        # current-revision rejected/duplicate verdicts (count/list mismatch fix).
+        self.assertEqual(api.count("SUM(status='submitted' AND NOT EXISTS"), 2)
+        self.assertEqual(api.count("rv.decision IN ('rejected','duplicate')"), 2)
+        self.assertIn("rv.session_revision=telegram_registration_sessions.revision_number", api)
+        # sessions action: allowlisted decision filter with revision-true predicates.
+        sessions = api[api.index("case 'sessions':"):api.index("case 'session_detail':")]
+        self.assertIn("Invalid decision filter.", sessions)
+        for value in ("awaiting", "rejected", "duplicate", "changes_requested", "approved"):
+            self.assertIn(f"decision==='{value}'", sessions)
+        self.assertIn("rv.session_revision=s.revision_number", sessions)
+        # The default status window must not swallow changes_requested (status=collecting).
+        self.assertIn("elseif($status===''&&$decision!=='changes_requested')", sessions)
+        # Page wires the filter into the query and change listeners.
+        self.assertIn('id="sessionDecision"', page)
+        self.assertIn("query:{status,profile,duplicate,decision,q,sort", page)
+        self.assertIn("'sessionDecision'", page)
+        # Rows with a current-revision rejected/duplicate verdict are not selectable.
+        self.assertIn("['rejected','duplicate'].includes(String(r.review_decision||''))", page)
+
+    def test_review_dialog_uses_clear_decision_buttons_and_separates_approval(self):
+        page = (ROOT / "admin/telegram_registration.php").read_text(encoding="utf-8")
+        # Decisions are explicit buttons — no Choose... dropdown to misclick.
+        for control in ('id="decReject"', 'id="decChanges"', 'id="decDuplicate"', 'id="reviewDecision"'):
+            self.assertIn(control, page)
+        self.assertNotIn('<select name="decision"', page)
+        form_start = page.index('<form id="reviewForm">')
+        review_form = page[form_start:page.index('</form>', form_start)]
+        for control in ('id="decReject"', 'id="decChanges"', 'id="decDuplicate"', 'id="saveReview"', 'id="approveReview"'):
+            self.assertIn(control, review_form)
+        # Approval is demoted out of the primary action row into a warning zone.
+        self.assertNotIn('class="btn primary" id="approveReview"', review_form)
+        self.assertIn("cannot be undone from this screen", review_form)
+        self.assertIn("Required review note", review_form)
+        # onsubmit requires an explicit decision; approval confirm names the member.
+        self.assertIn("Choose Reject, Request changes, or Mark duplicate first.", page)
+        self.assertIn("Approve and create a record for", page)
 
     def test_runtime_is_serialized_limited_and_retained_in_batches(self):
         registration = (ROOT / "admin/backend/services/TelegramRegistrationService.php").read_text(encoding="utf-8")
