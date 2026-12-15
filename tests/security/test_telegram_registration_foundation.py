@@ -417,6 +417,18 @@ class TelegramRegistrationFoundationTests(unittest.TestCase):
         # onsubmit requires an explicit decision; approval confirm names the member.
         self.assertIn("Choose Reject, Request changes, or Mark duplicate first.", page)
         self.assertIn("Approve and create a record for", page)
+        # Clarity pass: step heading, emoji buttons, dynamic hint/labels, named confirm.
+        self.assertIn("Step 1 — choose what happens to this draft", page)
+        self.assertIn('id="decisionPickHint"', page)
+        self.assertIn('id="noteLabel"', page)
+        for marker in ("❌ Reject", "🔁 Request changes", "⛔ Mark duplicate", "✅ Approve and create record"):
+            self.assertIn(marker, page)
+        for label in ("Record: Reject", "Record: Request changes", "Record: Mark duplicate"):
+            self.assertIn(label, page)
+        self.assertIn("Record “", page)  # confirm title names the chosen decision
+        # Queue Review column: coloured verdict pills (red / amber / neutral).
+        self.assertIn(".pill.warn{", page)
+        self.assertIn("changes_requested'?'warn'", page)
 
     def test_runtime_is_serialized_limited_and_retained_in_batches(self):
         registration = (ROOT / "admin/backend/services/TelegramRegistrationService.php").read_text(encoding="utf-8")
