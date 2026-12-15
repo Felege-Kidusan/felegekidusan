@@ -4,24 +4,21 @@
  *
  * ID Card Printing System — server-side card HTML for a print batch.
  *
- * A faithful, canvas-safe extract of view_id_card.php's data prep: same
- * design resolver, same id_card_design_renderer.php (the ONE renderer —
- * what you align in the editor is what prints), same Ethiopian dates,
- * same QR self-heal. Two differences, both deliberate:
+ * A faithful, canvas-safe extract of view_id_card.php's data prep for
+ * the SINGLE legacy card design (id_card_template_layout.php — the one
+ * design the pre-v2 system printed): same display prep, same Ethiopian
+ * dates, same QR self-heal. Two differences, both deliberate:
  *
  *   1. LOCAL PATHS ONLY for photo + QR (no R2/CDN publicUrl). The batch
  *      capture runs html2canvas with allowTaint:false — a cross-origin
- *      pixel would taint the canvas and kill toDataURL(). Artwork still
- *      goes through artworkPublicUrl() + data-local, and the client's
- *      onclone swaps it to the local copy exactly like the viewer.
+ *      pixel would taint the canvas and kill toDataURL().
  *   2. It is a FUNCTION: the API renders N members per request without
- *      spawning N page loads. Includes are function-scoped, which is
- *      what id_card_design_renderer.php expects (caller-scope inputs).
+ *      spawning N page loads. The template include is function-scoped
+ *      and runs under ob_start(), once per side ($ID_CARD_SIDE).
  *
  * Returns per member:
  *   ['ready' => bool, 'front' => string, 'back' => string, 'reason' => string]
- * reason is one of: '' | 'no_design' | 'missing_front' | 'missing_back'
- *                   | 'missing_qr'
+ * reason is one of: '' | 'invalid_member' | 'missing_qr'
  */
 declare(strict_types=1);
 
@@ -29,12 +26,6 @@ require_once __DIR__ . '/libs/eth_date_helper.php';
 require_once __DIR__ . '/../backend/services/IdCardLayout.php';
 require_once __DIR__ . '/../backend/services/MemberPhotoMediaService.php';
 require_once __DIR__ . '/../backend/services/MemberAge.php';
-require_once __DIR__ . '/../backend/services/IdCardDesignService.php';
-// NOTE: id_card_design_renderer.php is deliberately NOT required here —
-// its render body ECHOES a card on include (that is how view_id_card.php
-// uses it). Including it at file scope would dump card HTML into the
-// API's JSON response. It is included INSIDE fkssIdCardFragments()
-// under ob_start(), once per side.
 
 /**
  * @param \mysqli $conn
@@ -47,7 +38,7 @@ function fkssIdCardFragments(\mysqli $conn, array $member): array
     $fail = static fn (string $reason): array => ['ready' => false, 'front' => '', 'back' => '', 'reason' => $reason];
 
     if ($memberId <= 0) {
-        return $fail('no_design');
+        return $fail('invalid_member');
     }
 
     /* ── Display context (same as view_id_card.php) ─────────────── */
@@ -97,42 +88,27 @@ function fkssIdCardFragments(\mysqli $conn, array $member): array
         return $fail('missing_qr');
     }
 
-    /* ── Design (no legacy fallback — same gate as the viewer) ──── */
-    $design = \App\Services\IdCardDesignService::resolve($conn, $member);
-    if ($design === null) {
-        return $fail('no_design');
-    }
-    if (trim((string)($design['front_image_path'] ?? '')) === '') {
-        return $fail('missing_front');
-    }
-    if (trim((string)($design['back_image_path'] ?? '')) === '') {
-        return $fail('missing_back');
-    }
-
-    /* ── Branding assets + layout (viewer parity) ───────────────── */
-    $config = [
+    /* ── Branding + layout (viewer parity) ──────────────────────── */
+    $CONFIG = [
         'logo' => \App\Services\BrandingAssetService::assetUrl($conn, 'logo', '', true),
         'seal' => \App\Services\BrandingAssetService::assetUrl($conn, 'seal', '', true),
         'sig_head' => \App\Services\BrandingAssetService::assetUrl($conn, 'sig_head', '', true),
         'sig_admin' => \App\Services\BrandingAssetService::assetUrl($conn, 'sig_admin', '', true),
     ];
     $layout = \App\Services\IdCardLayout::load($conn);
+    $idCardBg = \App\Services\IdCardLayout::background($conn);
+    $ID_CARD_STYLE = \App\Services\IdCardLayout::cssVars($layout, $idCardBg);
+    $ID_CARD_LAYOUT = $layout;
 
-    $idDesignCtx = [
-        'full_name' => $full_name,
-        'christian_name' => $christian_name,
-        'age' => (string)$age,
-        'issue_eth' => $issueDateEth,
-        'expiry_eth' => $expiryDateEth,
-        'config' => $config,
-        'layout' => $layout,
-    ];
-
-    /* ── Render both sides through the ONE renderer ─────────────── */
-    $renderSide = static function (string $side) use ($design, $member, $idDesignCtx): string {
-        $idDesignSide = $side;
+    /* ── Render both sides through the legacy template ──────────── */
+    // id_card_template_layout.php honors $ID_CARD_SIDE: 'front' renders
+    // only #id-front, 'back' only #id-back (same .id-card-template
+    // contract the viewer and the print capture use). The include
+    // ECHOS the card, so it runs under ob_start() inside this scope.
+    $renderSide = static function (string $side) use ($member, $CONFIG, $ID_CARD_STYLE, $ID_CARD_LAYOUT, $idCardBg, $full_name, $christian_name, $age, $issueDateEth, $expiryDateEth): string {
+        $ID_CARD_SIDE = $side;
         ob_start();
-        include __DIR__ . '/id_card_design_renderer.php';
+        include __DIR__ . '/id_card_template_layout.php';
         return (string)ob_get_clean();
     };
 

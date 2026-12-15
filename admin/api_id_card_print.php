@@ -10,7 +10,7 @@
  *   POST render_batch  ≤50 ids → front/back HTML fragments (local paths)
  *   POST mark_printed  ≤150 ids → id_card_printed_at + job + manifest rows
  *
- * Security posture mirrors api_id_card_designs.php: session auth +
+ * Security posture: session auth +
  * role re-check (same three roles as view_id_card / generate_id_card),
  * CSRF on every POST, prepared statements only, bounded ids, audit
  * logging on the mutation, DomainException → 422 / Throwable → 500
@@ -19,15 +19,11 @@
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/backend/services/SecurityAuditService.php';
-require_once __DIR__ . '/backend/services/IdCardDesignService.php';
 require_once __DIR__ . '/backend/services/IdCardPrintSheet.php';
 require_once __DIR__ . '/backend/services/MemberDirectoryService.php';
-require_once __DIR__ . '/backend/services/MemberCategory.php';
 require_once __DIR__ . '/id_cards/render_card_fragments.php';
 
-use App\Services\IdCardDesignService;
 use App\Services\IdCardPrintSheet;
-use App\Services\MemberCategory;
 use App\Services\MemberDirectoryService;
 use App\Services\SecurityAuditService;
 
@@ -211,7 +207,6 @@ try {
 
         /* ── Analytics: KPIs + charts + recent jobs ────────────────── */
         case 'stats':
-            $readiness = IdCardDesignService::readiness($conn);
             $eligSql = "(`status` = 'active' AND " . MemberDirectoryService::idCardEligibilitySql() . ")";
 
             $eligible = 0;
@@ -233,102 +228,6 @@ try {
                 $printed = (int)($row['printed'] ?? 0);
                 $expired = (int)($row['expired'] ?? 0);
                 $r->free();
-            }
-
-            /* Per-design distribution — 3 queries, then the PURE
-             * IdCardPrintSheet::distribute (precedence pinned by tests). */
-            $designCounts = [];
-            $designLabels = [];
-            $membersForDistribution = [];
-            $memberPositions = [];
-            $positionRules = [];
-            $categoryRules = [];
-            $honoraryDesignId = null;
-            $defaultDesignId = null;
-
-            $designs = $conn->query(
-                'SELECT id, label_en, label_am, is_default, is_active FROM id_card_designs ORDER BY sort_order ASC, id ASC'
-            );
-            $activeDesigns = [];
-            if ($designs) {
-                while ($d = $designs->fetch_assoc()) {
-                    $label = trim((string)($d['label_en'] ?? '')) !== ''
-                        ? (string)$d['label_en']
-                        : (string)($d['label_am'] ?? '');
-                    $designLabels[(int)$d['id']] = $label;
-                    if ((int)$d['is_active'] === 1) {
-                        $activeDesigns[(int)$d['id']] = true;
-                        if ((int)$d['is_default'] === 1 && $defaultDesignId === null) {
-                            $defaultDesignId = (int)$d['id'];
-                        }
-                    }
-                }
-                $designs->free();
-            }
-
-            $mRes = $conn->query(
-                "SELECT id, member_type, age_group FROM members WHERE $eligSql"
-            );
-            if ($mRes) {
-                while ($m = $mRes->fetch_assoc()) {
-                    $membersForDistribution[] = [
-                        'id' => (int)$m['id'],
-                        'member_type' => (string)$m['member_type'],
-                        'age_group' => (string)$m['age_group'],
-                        'category_letter' => MemberCategory::letterFor((string)$m['age_group']) ?? '',
-                    ];
-                }
-                $mRes->free();
-            }
-
-            $pRes = $conn->query('SELECT member_id, position_id FROM member_staff_positions');
-            if ($pRes) {
-                while ($p = $pRes->fetch_assoc()) {
-                    $memberPositions[(int)$p['member_id']][] = (int)$p['position_id'];
-                }
-                $pRes->free();
-            }
-
-            $rRes = $conn->query(
-                'SELECT id, rule_type, position_id, category_letter, design_id
-                   FROM id_card_design_rules ORDER BY id ASC'
-            );
-            if ($rRes) {
-                while ($rule = $rRes->fetch_assoc()) {
-                    $designId = (int)$rule['design_id'];
-                    if (!isset($activeDesigns[$designId])) {
-                        continue; // resolve() only considers active designs
-                    }
-                    if ($rule['rule_type'] === 'position') {
-                        $positionRules[] = [
-                            'rule_id' => (int)$rule['id'],
-                            'position_id' => (int)$rule['position_id'],
-                            'design_id' => $designId,
-                        ];
-                    } elseif ($rule['rule_type'] === 'honorary' && $honoraryDesignId === null) {
-                        $honoraryDesignId = $designId;
-                    } elseif ($rule['rule_type'] === 'category' && $rule['category_letter'] !== null) {
-                        $categoryRules[(string)$rule['category_letter']] = $designId;
-                    }
-                }
-                $rRes->free();
-            }
-
-            $designCounts = IdCardPrintSheet::distribute(
-                $membersForDistribution,
-                $positionRules,
-                $memberPositions,
-                $honoraryDesignId,
-                $categoryRules,
-                $defaultDesignId
-            );
-
-            $designChart = ['labels' => [], 'values' => []];
-            foreach ($designCounts as $designId => $count) {
-                $designChart['labels'][] = $designId === 0
-                    ? 'Unassigned'
-                    : ($designLabels[$designId] ?? ('Design #' . $designId));
-                $designChart['values'][] = (int)$count;
             }
 
             /* Print jobs per month (last 6 months, zero-filled). */
@@ -388,10 +287,6 @@ try {
                         'printed' => $printed,
                         'expired' => $expired,
                         'print_rate' => $generated > 0 ? (int)round($printed * 100 / $generated) : 0,
-                        'designs_ready' => (bool)$readiness['ready'],
-                        'designs_total' => (int)$readiness['total'],
-                        'designs_with_front' => (int)$readiness['with_front'],
-                        'designs_with_back' => (int)$readiness['with_back'],
                     ],
                     'charts' => [
                         'status_doughnut' => [
@@ -402,7 +297,6 @@ try {
                                 $printed,
                             ],
                         ],
-                        'designs' => $designChart,
                         'jobs_by_month' => ['labels' => $monthLabels, 'values' => $monthValues],
                     ],
                     'recent_jobs' => $recent,
@@ -420,19 +314,6 @@ try {
             }
             $ids = idcp_ids($_POST['ids'] ?? null, IdCardPrintSheet::MAX_RENDER_BATCH);
 
-            $readiness = IdCardDesignService::readiness($conn);
-            if (!$readiness['available'] || (int)$readiness['total'] === 0) {
-                throw new DomainException(
-                    'The ID card design system is being set up — upload the designs first (Super Admin → Branding → ID Card Designs).'
-                );
-            }
-            if (!$readiness['ready']) {
-                throw new DomainException(
-                    'Printing blocked: artwork incomplete — '
-                    . (int)$readiness['with_front'] . '/' . (int)$readiness['total'] . ' front, '
-                    . (int)$readiness['with_back'] . '/' . (int)$readiness['total'] . ' back uploaded.'
-                );
-            }
 
             $members = idcp_printable_members($conn, $ids);
             $fragments = [];
@@ -452,7 +333,6 @@ try {
                 [
                     'status' => 'success',
                     'fragments' => $fragments,
-                    'readiness' => $readiness,
                 ],
                 JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
             );
@@ -557,7 +437,7 @@ try {
 } catch (DomainException $error) {
     http_response_code(422);
     // DomainException messages are authored above and safe to surface
-    // (same $safeMessage pattern as api_id_card_designs).
+    // DomainException messages above are authored server-side and safe.
     $safeMessage = $error->getMessage();
     echo json_encode(['status' => 'error', 'message' => $safeMessage], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $error) {

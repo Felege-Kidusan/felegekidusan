@@ -229,8 +229,6 @@ if (!defined('ACCESS_CONTROL_LOADED')) {
 
             // ---- Branding / settings / health ----
             'api_branding.php'  => ['super_admin', 'school_admin'],
-            // ---- ID Card Designs v2 artwork hub (branding page): SUPER & SCHOOL ADMIN ----
-            'api_id_card_designs.php' => ['super_admin', 'school_admin'],
             // NOTE: api_settings.php is intentionally NOT role-restricted here.
             // Every logged-in user reads it for their own profile and shared
             // settings (e.g. calendar mode); it checks the role itself for the
@@ -302,7 +300,6 @@ if (!defined('ACCESS_CONTROL_LOADED')) {
             // Batch print sheets + Analytics (docs/ID_CARD_PRINT_SYSTEM_PLAN.md).
             'api_id_card_print.php' => ['super_admin', 'school_admin', 'hr_dept'],
             'preview.php'          => ['super_admin', 'school_admin'],
-            'preview_design.php'   => ['super_admin', 'school_admin'],
 
             // ---- Dashboards (also protected by dashboards/.htaccess) ----
             'super-admin.php'   => ['super_admin'],

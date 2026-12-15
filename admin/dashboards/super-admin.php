@@ -1144,6 +1144,7 @@ if (!in_array($activeSection, $saAllowedSections, true)) {
                         'seal'      => ['label' => 'Seal / Stamp',       'icon' => 'fa-certificate',    'gradient' => 'linear-gradient(135deg,#f59e0b,#d97706)', 'accent' => '#d97706'],
                         'sig_head'  => ['label' => 'Head Signature',     'icon' => 'fa-signature',      'gradient' => 'linear-gradient(135deg,#059669,#10b981)', 'accent' => '#10b981'],
                         'sig_admin' => ['label' => 'Director Signature', 'icon' => 'fa-file-signature', 'gradient' => 'linear-gradient(135deg,#0ea5e9,#3b82f6)', 'accent' => '#3b82f6'],
+                        'card_bg'   => ['label' => 'Card background',    'icon' => 'fa-image',          'gradient' => 'linear-gradient(135deg,#600000,#8B2030)', 'accent' => '#600000'],
                     ];
                     foreach ($brandCards as $key => $card): ?>
                     <div class="card" style="padding:0;overflow:hidden;border:2px solid transparent;transition:border-color .3s" id="brandCard_<?= $key ?>">
@@ -1167,18 +1168,16 @@ if (!in_array($activeSection, $saAllowedSections, true)) {
                     <?php endforeach; ?>
                 </div>
                 
-                <!-- ═══ ID CARD DESIGNS v2 MANAGER (multi-design system) ═══ -->
-                <div class="sec-header" style="margin-top:1.2rem">
-                    <h2 class="sec-title"><i class="fa-solid fa-layer-group"></i> ID Card Designs</h2>
-                    <p class="sec-desc">Five rule-driven designs (children / youth / young adults / honorary / leadership). Upload prefinal artwork, align the dynamic fields over it, and map leadership positions — no code changes needed. Card printing is blocked until every active design has front AND back artwork.</p>
-                </div>
-                <link rel="stylesheet" href="/admin/css/id_card_design.css?v=20261213b">
-                <div id="idcDesigns"></div>
-                <script>window.ID_DESIGNS={csrf:<?= json_encode($csrfToken) ?>};</script>
-                <script src="/admin/js/id_card_designs.js?v=20261213b"></script>
-
-                <!-- Legacy designer removed: per-design artwork in the
-                     manager above is the only ID card design surface. -->
+                <?php
+                $saDefaultCardBg = defined('ID_CARD_BACKGROUND') ? ID_CARD_BACKGROUND : '/admin/id_cards/assets/backgrounds/id_card_bg.jpg';
+                $saLiveCardBg = class_exists('\App\Services\BrandingAssetService')
+                    ? \App\Services\BrandingAssetService::cardBackgroundUrl($conn)
+                    : $saDefaultCardBg;
+                ?>
+                <link rel="stylesheet" href="/admin/css/id_card_designer.css?v=20260823c">
+                <script>window.ID_DESIGNER={csrf:<?= json_encode($csrfToken) ?>,bg:<?= json_encode($saLiveCardBg) ?>,defaultBg:<?= json_encode($saDefaultCardBg) ?>};</script>
+                <div id="idDesigner"></div>
+                <script src="/admin/js/id_card_designer.js?v=20261122b"></script>
 
             </section>
 
@@ -1509,7 +1508,7 @@ require __DIR__ . '/../components/bottom_nav.php';
 
         // ═══ BRANDING MANAGEMENT — COMPLETE SYSTEM ═══
         const CSRF='<?= $csrfToken ?? '' ?>';
-        const BRAND_KEYS=['logo','seal','sig_head','sig_admin'];
+        const BRAND_KEYS=['logo','seal','sig_head','sig_admin','card_bg'];
         let brandSettings={logo_size:100,logo_opacity:100,seal_size:150,seal_opacity:85,sig_head_size:140,sig_head_opacity:90,sig_admin_size:140,sig_admin_opacity:90};
         let _brandLoaded=false, _brandBusy=false;
 
@@ -1558,6 +1557,9 @@ require __DIR__ . '/../components/bottom_nav.php';
                             info.textContent=t; info.style.color='#7c8aa5';
                         }
                         _setPreviewImg(key, a.web_url);
+                        if(key==='card_bg' && window.ID_DESIGNER && window.ID_DESIGNER.bg !== a.web_url){
+                            window.ID_DESIGNER.bg = a.web_url;
+                        }
                     }else{
                         img.src=''; img.style.display='none';
                         if(empty){empty.style.display='block'; empty.innerHTML='<i class="fa-solid fa-cloud-arrow-up" style="font-size:1.8rem;display:block;margin-bottom:.35rem;opacity:.35"></i>Click to upload';}
@@ -1630,6 +1632,9 @@ require __DIR__ . '/../components/bottom_nav.php';
                     if(card){card.style.borderColor='#22c55e';setTimeout(()=>card.style.borderColor='transparent',2500);}
                     // Refresh cards from server and reload ID Card Designer iframe for ALL branding assets
                     await loadBranding(true, false);
+                    if(typeof window.reloadIdDesignerPreview==='function'){
+                        window.reloadIdDesignerPreview(key==='card_bg' ? (d.web_url||'') : null);
+                    }
                 }else{
                     const msg=d.message||('Upload failed (HTTP '+r.status+')');
                     _toast(msg,'err');
@@ -1663,6 +1668,12 @@ require __DIR__ . '/../components/bottom_nav.php';
                 let d;try{d=JSON.parse(txt);}catch(e){_toast('Server error (HTTP '+r.status+')','err');return;}
                 _toast(d.message||'Done',(r.ok && d.status==='success')?'ok':'err');
                 await loadBranding(true);
+                if(r.ok && d.status==='success' && typeof window.reloadIdDesignerPreview==='function'){
+                    const nextBg = key==='card_bg'
+                        ? (d.restored_url || (window.ID_DESIGNER && window.ID_DESIGNER.defaultBg) || '')
+                        : null;
+                    window.reloadIdDesignerPreview(nextBg);
+                }
             }catch(e){_toast('Network error','err');}
         }
 
@@ -1747,8 +1758,8 @@ require __DIR__ . '/../components/bottom_nav.php';
 
         // ── Boot ──
         const _origSwitch=switchSection;
-        switchSection=function(id){_origSwitch(id);if(id==='branding'){loadBranding();if(typeof bootIdDesigns==='function')bootIdDesigns();}};
-        if(<?= json_encode($activeSection) ?>==='branding')setTimeout(function(){loadBranding();if(typeof bootIdDesigns==='function')bootIdDesigns();},150);
+        switchSection=function(id){_origSwitch(id);if(id==='branding'){loadBranding();if(typeof bootIdDesigner==='function'&&!document.getElementById('idcFrame'))bootIdDesigner();}};
+        if(<?= json_encode($activeSection) ?>==='branding')setTimeout(function(){loadBranding();if(typeof bootIdDesigner==='function')bootIdDesigner();},150);
 
         // ── Danger confirmation (admin/js/danger_confirm.js) — owner decisions 2026-10-21 ──
         function dcFail(){const d=document.createElement('div');d.setAttribute('role','alert');d.style.cssText='position:fixed;left:50%;top:1rem;transform:translateX(-50%);z-index:99999;background:#7f1d1d;color:#fff;padding:.6rem 1rem;border-radius:8px;font-size:.85rem';d.textContent='The confirmation dialog did not load. Reload the page (Ctrl+F5) and try again.';document.body.appendChild(d);setTimeout(()=>d.remove(),6000);}

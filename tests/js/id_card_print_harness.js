@@ -2,12 +2,12 @@
 /* jsdom harness — ID card print pipeline (local verification; CI runs
  * the pytest pins instead). Run: npm i jsdom (anywhere) then
  * NODE_PATH=<that node_modules> node tests/js/id_card_print_harness.js
- * Covers: selection persistence -> readiness gate -> render_batch ->
+ * Covers: selection persistence -> render_batch ->
  * html2canvas stub -> jsPDF stub (slot coords + per-sheet pages +
  * mirror + footer) -> mark_printed ordering -> manifest -> test sheet.
  *
  * jsdom harness — ID card print pipeline
- * selection persistence → readiness gate → render_batch → html2canvas
+ * selection persistence → render_batch → html2canvas
  * stub → jsPDF stub (slot coords + per-sheet pages + mirror + footer)
  * → mark_printed ordering → manifest CSV → test sheet.
  */
@@ -60,7 +60,6 @@ const MARKUP = `<!DOCTYPE html><html><head>
 <div id="idc-tab-directory"><input id="idCardMemberSearch"><table><tbody id="idCardMembersBody"></tbody></table>
   <div id="idCardMembersPagination"></div></div>
 <div id="idc-tab-print" class="hidden">
-  <div id="idcPrintBanner" class="hidden"></div>
   <input id="printMemberSearch">
   <select id="printStatusFilter"><option value="">all</option><option value="pending" selected>pending</option><option value="printed">printed</option></select>
   <select id="printCardFilter"><option value="generated" selected>gen</option><option value="all">all</option></select>
@@ -101,12 +100,10 @@ for (let i = 1; i <= 7; i++) {
 const STATS = {
     status: 'success',
     kpis: {
-        eligible: 10, generated: 7, printed: 1, expired: 1, print_rate: 14,
-        designs_ready: true, designs_total: 5, designs_with_front: 5, designs_with_back: 5
+        eligible: 10, generated: 7, printed: 1, expired: 1, print_rate: 14
     },
     charts: {
         status_doughnut: { labels: ['a', 'b', 'c'], values: [3, 3, 1] },
-        designs: { labels: ['Children', 'Youth'], values: [4, 3] },
         jobs_by_month: { labels: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'], values: [0, 1, 0, 2, 1, 0] }
     },
     recent_jobs: [{ id: 3, member_count: 5, sheet_count: 1, bleed_mm: 1, created_at: '2026-12-01 09:00:00', operator: 'HR One' }]
@@ -148,10 +145,9 @@ window.fetch = async function (url, init) {
                 status: 'success',
                 fragments: ids.map(id => ({
                     id, member_code: 'A-100' + id, ready: true, reason: '',
-                    front: '<div class="id-card-template id-design id-front">FRONT' + id + '</div>',
-                    back: '<div class="id-card-template id-design id-back">BACK' + id + '</div>'
-                })),
-                readiness: { available: true, ready: true, total: 5, with_front: 5, with_back: 5 }
+                    front: '<div class="id-card-template id-front">FRONT' + id + '</div>',
+                    back: '<div class="id-card-template id-back">BACK' + id + '</div>'
+                }))
             });
         }
         if (action === 'mark_printed') {
@@ -278,7 +274,6 @@ async function waitFor(pred, ms = 3000) {
     console.log('— rows + selection —');
     const boxes = [...document.querySelectorAll('#printMembersBody input[data-print-id]')];
     chk(boxes.length === 7, 'seven fixture rows rendered, got ' + boxes.length);
-    chk(document.getElementById('idcPrintBanner').classList.contains('hidden'), 'readiness banner hidden when designs ready');
     chk(document.getElementById('btnGeneratePackage').disabled, 'generate disabled while selection is empty');
 
     // select members 1..7 (one is already printed — still selectable)
@@ -314,7 +309,7 @@ async function waitFor(pred, ms = 3000) {
     chk(log.includes('CDN:html2canvas') && log.includes('CDN:jspdf'), 'lazy CDN libs injected with interception');
     chk(captureCalls.length === 14, '14 captures (7 members × 2 sides), got ' + captureCalls.length);
     chk(captureCalls.every(c => c.scale === 1 && c.width === 1011 && c.height === 638), 'every capture at scale 1 / 1011×638 (300 DPI)');
-    chk(captureCalls.every(c => c.hasSwap), 'every capture swaps artwork to local in onclone');
+    chk(captureCalls.every(c => !c.hasSwap), 'no artwork onclone swap — legacy card uses local paths only');
     chk(scaleCalls.length === 7 && scaleCalls.every(([x, y]) => x === -1 && y === 1), '7 back-side canvas mirrors scale(-1,1)');
 
     chk(imageCalls.length === 14, '14 addImage calls, got ' + imageCalls.length);

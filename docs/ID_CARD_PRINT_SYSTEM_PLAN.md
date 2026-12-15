@@ -4,6 +4,16 @@ Status: **approved 2026-12-14, implemented** · Date: 2026-12-14 · Branch base:
 Scope decisions (user, 2026-12-14): same-page pairs · full A4 sheet cut by hand · full
 tracking + Analytics tab · tabs live only in the existing ID Card section (hr-dept).
 
+> **Scope addendum (owner, 2026-12-14): the multi-design system was rolled back.**
+> PRs #134–#138 (5 designs, artwork hub, readiness gates) were reverted to the single
+> legacy card design; the printing system above is unchanged except: the readiness
+> banner/gates are gone (Generate depends on selection alone), `render_batch` always
+> renders, fragments render `id_card_template_layout.php` (side-split via
+> `$ID_CARD_SIDE`), the per-design distribution chart/`distribute()` were removed, and
+> the OPERATIONS runbook moved `§8.5` → `## 8.`. `sql/110` was removed from the repo;
+> `sql/111` (print tracking) is untouched. The body below records the as-approved
+> plan; this addendum describes what shipped.
+
 ---
 
 ## 1. Goal
@@ -42,8 +52,8 @@ always the **right** cell of the same row.
 ### 2.2 Rasterization → PDF
 
 1. `render_batch` (server) returns per-member front/back HTML fragments from the **same
-   `id_card_design_renderer.php`** that the viewer uses (what you align is what prints).
-   Fragments use **local paths only** (photo, QR, artwork `data-local`) — no CDN, so the
+   `id_card_template_layout.php`** the viewer uses (one side per include via
+   `$ID_CARD_SIDE`). Fragments use **local paths only** (photo, QR) — no CDN, so the
    html2canvas canvas can never be tainted.
 2. Client captures each fragment at **scale 1 → 1011×638 px = 300 DPI** (documented
    sweet spot for inkjet; QR stays scannable), JPEG q≈0.92.
@@ -52,7 +62,7 @@ always the **right** cell of the same row.
    exactly; viewers can't silently rescale it like PNG/JPG.
 4. Job cap: **150 members (30 sheets)** per package; larger batches = successive jobs.
 
-### 2.3 Operator runbook (bilingual, shown in the tab + OPERATIONS §8.5)
+### 2.3 Operator runbook (bilingual, shown in the tab + OPERATIONS §8)
 
 1. **Test on plain paper first** with the *Test sheet* button (grid + marks + numbers +
    a 100 mm ruler line) — measure the card: must be 85.6 mm wide.
@@ -90,8 +100,8 @@ view/generate today) becomes:
   print status (all / pending / printed), member type.
 - **Selection:** checkbox per row, select-all-visible, persistent selection across
   pages (id → {code,name} map), tray with count + Clear. Only `generated` rows checkable.
-- **Gate:** designs readiness banner (from the designs list API) — Generate disabled
-  with the friendly bilingual message until all 5 designs have front **and** back art.
+- **Gate:** none beyond selection — Generate is enabled as soon as ≥1 member is
+  selected (the designs-readiness gate was rolled back with the multi-design system).
 - **Settings** (persisted in `localStorage`): bleed 0/1/2 mm, cut marks on/off, footer
   on/off (persisted in localStorage).
 - **Actions:**
@@ -105,13 +115,8 @@ view/generate today) becomes:
 
 ### 3.2 Analytics tab ("beta data visualizer")
 
-- **KPI tiles:** eligible members · cards generated · printed (of generated) · expired ·
-  designs ready (x/5).
+- **KPI tiles:** eligible members · cards generated · printed (of generated) · expired.
 - **Doughnut:** generated cards → printed vs pending (plus not-generated slice).
-- **Bar:** members per design (children / youth / young adults / honorary / leadership)
-  using the **exact resolver precedence**, computed in memory from 3 queries
-  (rules + position mappings + member attributes) — no N+1; the precedence logic is a
-  **pure static function** so it is unit-testable against `resolve()` semantics.
 - **Bar:** print jobs per month (last 6 months).
 - **Table:** recent 10 jobs (date, operator, members, sheets).
 
@@ -143,22 +148,21 @@ all messages via `$safeMessage`; ids bounded (≤150/job), prepared statements o
 
 | Action | Method | Does |
 |---|---|---|
-| `stats` | GET | KPIs, chart series (doughnut, per-design distribution, jobs/month), recent jobs |
+| `stats` | GET | KPIs, chart series (doughnut, jobs/month), recent jobs |
 | `sheet_layout` | GET | `IdCardPrintSheet::layout()` JSON (geometry single source for the tab, API and tests) |
-| `render_batch` | POST `ids[]` | per-member front/back HTML fragments (renderer include, local paths, readiness-checked) |
+| `render_batch` | POST `ids[]` | per-member front/back HTML fragments (legacy template include, local paths) |
 | `mark_printed` | POST `ids[]`, meta | sets `id_card_printed_at`, inserts job + job_members (sheet/row computed server-side from ids order), audit |
 
 New service `admin/backend/services/IdCardPrintSheet.php` — geometry constants +
-`layout()` (slots, margins, bleed boxes, mark coords) + pure `distribute()` for the
-per-design analytics precedence.
+`layout()` (slots, margins, bleed boxes, mark coords).
 
 ## 6. Frontend — `admin/js/id_card_print.js` + `hr-dept.php` edits
 
 - Tabs markup in `section-idcards`; Directory markup byte-preserved (pins).
 - Includes: `jspdf` + `html2canvas` (exact cdnjs URLs + SRI already proven in
   `view_id_card.php`), `id_card_print.js?v=…`.
-- Capture pipeline: sequential (memory-safe) → local-path swap in `onclone` →
-  in-canvas `scale(-1,1)` mirror for backs → `addImage` at bleed-box mm coords →
+- Capture pipeline: sequential (memory-safe) → in-canvas `scale(-1,1)` mirror for
+  backs → `addImage` at bleed-box mm coords →
   dashed trim lines + footer via jsPDF primitives → `save()` → then mark printed.
 - Native popups banned — all confirmations via `dcAsk` (`DangerConfirm.ask`, MEDIUM
   for generate and mark-printed).
@@ -172,23 +176,22 @@ per-design analytics precedence.
 2. **Mirroring contract (source pins):** back mirrored via `mirrorCanvas`
    (`ctx.scale(-1, 1)`); front cell always col 0, back always col 1.
 3. **API:** role gate (the three roles, others 403), CSRF required on mutations,
-   `render_batch` rejects non-generated members + >150 ids + not-ready designs,
-   `mark_printed` writes `printed_at` + job rows + audit, prepared statements.
-4. **Analytics:** `distribute()` pure-function fixtures proving precedence
-   (position → honorary → category → default) matches `resolve()` semantics.
-5. **UI pins:** three tabs exist, Directory preserved, jspdf/html2canvas/chart includes,
-  `dcAsk` used, no `window.confirm`, jsPDF `unit:'mm'`, readiness gate message,
+   `render_batch` rejects non-generated members + >150 ids (no design gate — one
+   legacy design always renders), `mark_printed` writes `printed_at` + job rows +
+   audit, prepared statements.
+4. **UI pins:** three tabs exist, Directory preserved, jspdf/html2canvas/chart includes,
+  `dcAsk` used, no `window.confirm`, jsPDF `unit:'mm'`, selection-only Generate,
   manifest CSV columns.
-6. **Migration:** numbering `111`, DATABASE.md count, guarded ALTER.
-7. **Docs:** OPERATIONS §8.5 runbook pins (100 %, plain-paper test, dry time, mirror flip).
+5. **Migration:** numbering `111`, DATABASE.md count, guarded ALTER.
+6. **Docs:** OPERATIONS §8 runbook pins (100 %, plain-paper test, dry time, mirror flip).
 
 Plus: jsdom harness (selection persistence → sheet assembly with stubbed html2canvas/jsPDF
-→ slot coords + mirror + footer assertions), renderer batch harness, full-suite parity
+→ slot coords + mirror + footer assertions), fragment harness, full-suite parity
 (env baseline 68/36 subtests), CI all-green.
 
 ## 8. Docs
 
-- `docs/OPERATIONS.md` §8.5 — print runbook + calibration + troubleshooting.
+- `docs/OPERATIONS.md` §8 — print runbook + calibration + troubleshooting.
 - `docs/DATABASE.md` — migration 111 row (count 110 → 111 numbered files, `001`–`111`).
 - This plan file, committed with the implementation PR.
 
