@@ -11,20 +11,19 @@ tabs inside the existing HR ID-card section only.
   GEO-02  layout() harness: grid fits A4, margins printable, 10 slots,
           front col0 / back col1, bleed grows every edge, art never
           touches a neighbour's trim, partial-sheet helpers
-  DIST-01 distribute() harness: position → honorary → category →
-          default precedence with rule-order tie-breaks (pure, no DB)
   API-01  session + three ID-card roles + CSRF before the switch
   API-02  five actions; DomainException 422 / Throwable 500, no leak
-  API-03  render_batch gates on readiness + printable-members SQL
+  API-03  render_batch has no design gate + printable-members SQL
   API-04  mark_printed: transaction, audit, sheet/slot manifest rows
   API-05  members action is PaginatedList-compatible + bound filters
-  RND-01  fragments reuse the ONE renderer, local paths only, QR heal
+  RND-01  fragments render the legacy template (one design), local
+          paths only, QR self-heal, side-split via $ID_CARD_SIDE
   JS-01   capture at scale 1 (300 DPI), mirrored back, jsPDF mm/A4,
           lazy CDN with the viewer's SRI, dcAsk (no confirm/prompt)
   UI-01   three tabs in section-idcards, Directory markup preserved
   RBAC-01 ROLE_MAP grants api_id_card_print.php to the three roles
-  DOC-01  OPERATIONS §8.5 runbook + DATABASE.md migration 111 + plan
-  PHP-01  lint all new files; layout/distribute harness passes
+  DOC-01  OPERATIONS §8 runbook + DATABASE.md migration 111 + plan
+  PHP-01  lint all new files; layout harness passes
 """
 
 import os
@@ -217,91 +216,6 @@ echo $ok ? "ALL CHECKS PASSED\n" : "SOME CHECKS FAILED\n";
         self.assertNotIn("FAIL:", proc.stdout)
 
 
-class PrintDistributionTests(unittest.TestCase):
-    """DIST-01: the Analytics distribution mirrors resolve() precedence."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.svc = rd("admin/backend/services/IdCardPrintSheet.php")
-        cls.design_svc = rd("admin/backend/services/IdCardDesignService.php")
-
-    def test_distribute_is_pure_and_precedence_ordered(self):
-        body = self.svc.split("function distribute(", 1)[1]
-        # No DB inside the pure function.
-        for banned in ("$conn", "mysqli", "SELECT ", "->query"):
-            self.assertNotIn(banned, body, banned)
-        # The four steps in documented order.
-        pos = body.index("// 1) POSITION")
-        hon = body.index("// 2) HONORARY")
-        cat = body.index("// 3) CATEGORY")
-        dft = body.index("// 4) DEFAULT")
-        self.assertLess(pos, hon)
-        self.assertLess(hon, cat)
-        self.assertLess(cat, dft)
-        # resolve() in the service keeps the same documented order.
-        self.assertIn("position → honorary → category → default", self.design_svc)
-
-    HARNESS = r"""<?php
-require '%(root)s/admin/backend/services/IdCardPrintSheet.php';
-use App\Services\IdCardPrintSheet;
-$ok = true;
-function chk($c, $m){ global $ok; if(!$c){ $ok=false; echo "FAIL: $m\n"; } }
-
-$members = [
-  ['id' => 1, 'member_type' => 'regular',   'category_letter' => 'A'],  // position hit
-  ['id' => 2, 'member_type' => 'honorary',  'category_letter' => 'A'],  // honorary beats category
-  ['id' => 3, 'member_type' => 'regular',   'category_letter' => 'B'],  // category
-  ['id' => 4, 'member_type' => 'regular',   'category_letter' => 'C'],  // no C rule -> default
-  ['id' => 5, 'member_type' => 'regular',   'category_letter' => ''],   // no letter -> default
-  ['id' => 6, 'member_type' => 'regular',   'category_letter' => 'A'],  // first position rule wins
-];
-$positionRules = [
-  ['rule_id' => 1, 'position_id' => 10, 'design_id' => 50],
-  ['rule_id' => 2, 'position_id' => 11, 'design_id' => 60],
-];
-$memberPositions = [
-  1 => [10],
-  6 => [10, 11],   // both match; rule_id order must pick design 50
-];
-$counts = IdCardPrintSheet::distribute($members, $positionRules, $memberPositions, 4, ['A'=>1,'B'=>2], 9);
-chk($counts[50] === 2, "position rules (incl. first-rule tie-break) -> 2");
-chk($counts[4] === 1, "honorary beats category -> 1");
-chk($counts[2] === 1, "category -> 1");
-chk($counts[9] === 2, "default catches letter C + empty letter -> 2");
-chk(($counts[0] ?? 0) === 0, "default configured -> nobody unassigned");
-chk(array_sum($counts) === count($members), "everyone counted exactly once");
-
-// no default configured -> unassigned
-$counts2 = IdCardPrintSheet::distribute($members, [], [], null, [], null);
-chk(($counts2[0] ?? 0) === count($members), "no rules at all -> all unassigned");
-
-// inactive-design filtering happens in the API, not here: rule order only
-$counts3 = IdCardPrintSheet::distribute(
-  [['id'=>9,'member_type'=>'honorary','category_letter'=>'']],
-  [], [], 7, [], null);
-chk($counts3[7] === 1, "honorary-only membership");
-
-echo $ok ? "ALL CHECKS PASSED\n" : "SOME CHECKS FAILED\n";
-"""
-
-    @unittest.skipUnless(PHP, "php-cli is required")
-    def test_distribute_harness(self):
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".php", delete=False, encoding="utf-8"
-        ) as fh:
-            fh.write(self.HARNESS % {"root": str(ROOT)})
-            path = fh.name
-        try:
-            proc = subprocess.run(
-                [PHP, path], capture_output=True, text=True, cwd=str(ROOT), timeout=60
-            )
-        finally:
-            os.unlink(path)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("ALL CHECKS PASSED", proc.stdout)
-        self.assertNotIn("FAIL:", proc.stdout)
-
-
 class PrintApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -348,11 +262,14 @@ class PrintApiTests(unittest.TestCase):
         self.assertIn("throw new DomainException('Too many members in one request (max '", self.api)
         self.assertEqual(self.api.count("http_response_code(405);"), 2)
 
-    # ── API-03: render_batch gates ──────────────────────────────────
-    def test_render_batch_gates_on_readiness_and_printability(self):
+    # ── API-03: render_batch (single legacy design — no gate) ───────
+    def test_render_batch_has_no_design_gate_and_is_printable(self):
         seg = self.api.split("case 'render_batch':", 1)[1].split("case 'mark_printed':", 1)[0]
-        self.assertIn("IdCardDesignService::readiness($conn)", seg)
-        self.assertIn("'Printing blocked: artwork incomplete — '", seg)
+        # The multi-design readiness gate was rolled back (2026-12-14):
+        # the one legacy card design always renders.
+        self.assertNotIn("IdCardDesignService", self.api)
+        self.assertNotIn("readiness", seg)
+        self.assertNotIn("Printing blocked", seg)
         self.assertIn("idcp_printable_members($conn, $ids)", seg)
         self.assertIn("fkssIdCardFragments($conn, $member)", seg)
         self.assertIn("'ready' => $fragment['ready'],", seg)
@@ -399,17 +316,15 @@ class PrintApiTests(unittest.TestCase):
         self.assertIn("LIMIT $limit OFFSET $offset", seg)
         self.assertRegex(seg, r"\$limit = min\(200, max\(1")
 
-    # ── stats: three queries for the distribution, no N+1 ───────────
-    def test_stats_distribution_is_three_queries_plus_pure_helper(self):
+    # ── stats: bounded set-based reads, no N+1, no writes ──────────
+    def test_stats_are_set_based_reads_with_a_fixed_budget(self):
         seg = self.api.split("case 'stats':", 1)[1].split("case 'render_batch':", 1)[0]
-        self.assertIn("IdCardPrintSheet::distribute(", seg)
-        self.assertIn("MemberCategory::letterFor(", seg)
-        self.assertIn("FROM member_staff_positions", seg)
-        self.assertIn("FROM id_card_design_rules", seg)
+        self.assertNotIn("IdCardPrintSheet::distribute(", seg)
+        self.assertNotIn("id_card_design", seg)
         self.assertIn("LEFT JOIN users u ON u.id = j.printed_by", seg)
         self.assertIn("DATE_FORMAT(created_at, '%Y-%m')", seg)
-        # Fixed query budget: the whole distribution path is a handful of
-        # set-based queries + the pure helper — never one query per member.
+        self.assertIn("'print_rate'", seg)
+        # Fixed query budget: KPIs + jobs/month + recent jobs only.
         self.assertLessEqual(seg.count("$conn->query("), 8, "stats must stay O(1) queries")
         self.assertNotIn("->prepare(", seg)  # stats reads only, no writes
 
@@ -419,25 +334,29 @@ class PrintFragmentRendererTests(unittest.TestCase):
     def setUpClass(cls):
         cls.frag = rd("admin/id_cards/render_card_fragments.php")
 
-    def test_reuses_the_one_renderer(self):
+    def test_renders_the_legacy_single_design_template(self):
         self.assertIn("function fkssIdCardFragments(", self.frag)
-        self.assertIn("include __DIR__ . '/id_card_design_renderer.php';", self.frag)
-        self.assertIn("$idDesignSide = $side;", self.frag)
-        self.assertIn("IdCardDesignService::resolve($conn, $member)", self.frag)
+        self.assertIn("include __DIR__ . '/id_card_template_layout.php';", self.frag)
+        self.assertIn("$ID_CARD_SIDE = $side;", self.frag)
+        self.assertIn(r"$ID_CARD_STYLE = \App\Services\IdCardLayout::cssVars(", self.frag)
+        # The designs-v2 system is rolled back — no resolver/renderer.
+        self.assertNotIn("IdCardDesignService", self.frag)
+        self.assertNotIn("id_card_design_renderer", self.frag)
 
     def test_canvas_safety_local_paths_only(self):
         # No cross-origin photo resolution — html2canvas must stay untainted.
         self.assertNotIn("MemberPhotoMediaService::publicUrl", self.frag)
         self.assertIn("is_file($absCheck) ? '/admin/' . $p : ''", self.frag)
-        # Artwork keeps the viewer's data-local swap chain (renderer emits it).
         self.assertIn("require_once __DIR__ . '/../backend/services/MemberPhotoMediaService.php';", self.frag)
 
     def test_qr_self_heal_and_reason_contract(self):
         self.assertIn("function fkssPrintQrUrl(", self.frag)
         self.assertIn("'qr_member_' . $memberId . '.png'", self.frag)
         self.assertIn("QRcode::png(", self.frag)
-        for reason in ("'no_design'", "'missing_front'", "'missing_back'", "'missing_qr'"):
+        for reason in ("'invalid_member'", "'missing_qr'"):
             self.assertIn(reason, self.frag)
+        for gone in ("'no_design'", "'missing_front'", "'missing_back'"):
+            self.assertNotIn(gone, self.frag)
 
     def test_viewer_context_parity(self):
         # Same dates / age / branding context as view_id_card.php.
@@ -452,11 +371,10 @@ class PrintFragmentRendererTests(unittest.TestCase):
 class PrintFragmentHarnessTests(unittest.TestCase):
     """Behavioural: the API include chain is silent and fails closed.
 
-    Regression caught by this harness (2026-12-14): requiring
-    id_card_design_renderer.php at file scope ECHOES a full card into
-    the render_batch JSON response (its render body runs on include —
-    that is how view_id_card.php uses it). The fragments file must
-    include it only inside ob_start().
+    id_card_template_layout.php ECHOES the card on include (that is
+    how view_id_card.php uses it). The fragments file must include it
+    only inside ob_start() within fkssIdCardFragments() — a file-scope
+    include would dump card HTML into the render_batch JSON response.
     """
 
     HARNESS = r"""<?php
@@ -476,7 +394,7 @@ $conn = mysqli_init();   // unconnected: queries fail gracefully (report OFF)
 
 // 2) Fail-closed paths without a database.
 $r = fkssIdCardFragments($conn, ['id' => 0]);
-chk($r['ready'] === false && $r['reason'] === 'no_design', 'id 0 -> no_design');
+chk($r['ready'] === false && $r['reason'] === 'invalid_member', 'id 0 -> invalid_member');
 
 $r = fkssIdCardFragments($conn, ['id' => 5, 'student_photo_path' => 'uploads/missing.jpg']);
 chk($r['ready'] === false && $r['reason'] === 'missing_qr', 'no QR + no code -> missing_qr');
@@ -503,16 +421,15 @@ echo $ok ? "ALL CHECKS PASSED\n" : "SOME CHECKS FAILED\n";
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("ALL CHECKS PASSED", proc.stdout)
         self.assertNotIn("FAIL:", proc.stdout)
-        # The renderer must be included ONLY inside the capture closure:
-        # no require/include STATEMENT of it may exist at file scope
+        # The legacy template must be included ONLY inside the capture
+        # closure: no include STATEMENT of it may exist at file scope
         # (prose mentions in the header comment are fine).
         frag = rd("admin/id_cards/render_card_fragments.php")
         top = frag.split("function fkssIdCardFragments(", 1)[0]
-        self.assertNotIn("'id_card_design_renderer.php';", top)
-        self.assertIn(
-            "include __DIR__ . '/id_card_design_renderer.php';",
-            frag.split("function fkssIdCardFragments(", 1)[1],
-        )
+        self.assertNotIn("include __DIR__ . '/id_card_template_layout.php';", top)
+        body = frag.split("function fkssIdCardFragments(", 1)[1]
+        self.assertIn("include __DIR__ . '/id_card_template_layout.php';", body)
+        self.assertIn("$ID_CARD_SIDE = $side;", body)
 
 
 class PrintJsTests(unittest.TestCase):
@@ -547,9 +464,10 @@ class PrintJsTests(unittest.TestCase):
         for sri in js_sri:
             self.assertIn(sri, view_sri)
 
-    def test_canvas_swap_and_font_wait(self):
-        self.assertIn("function swapArtworkToLocal(doc)", self.js)
-        self.assertIn(".id-design-art[data-local]", self.js)
+    def test_font_wait_before_capture(self):
+        # No designs artwork to swap — the legacy card uses local paths only.
+        self.assertNotIn("swapArtworkToLocal", self.js)
+        self.assertNotIn(".id-design-art", self.js)
         self.assertIn("document.fonts && document.fonts.ready", self.js)
 
     def test_confirmations_go_through_dangerconfirm_only(self):
@@ -575,16 +493,18 @@ class PrintJsTests(unittest.TestCase):
         self.assertIn("fkss_idc_print_settings_v1", self.js)
         self.assertIn("action: 'members'", self.js)
         self.assertIn("get('sheet_layout'", self.js)
-        # Readiness gate disables generate.
-        self.assertIn("designsReady", self.js)
-        self.assertIn("Printing blocked", self.js)
+        # Generate depends on selection alone (no designs-readiness gate).
+        self.assertIn("if (gen) gen.disabled = selection.size === 0;", self.js)
+        self.assertNotIn("designsReady", self.js)
+        self.assertNotIn("Printing blocked", self.js)
 
     def test_chart_and_stats_widgets(self):
-        for token in ("idcChartStatus", "idcChartDesigns", "idcChartJobs",
+        for token in ("idcChartStatus", "idcChartJobs",
                       "idcRecentJobs", "idcKpis", "loadStats"):
             self.assertIn(token, self.js)
         self.assertIn("new window.Chart(", self.js)
         self.assertIn("existing.destroy()", self.js)
+        self.assertNotIn("idcChartDesigns", self.js)
 
 
 class PrintDashboardUiTests(unittest.TestCase):
@@ -615,8 +535,7 @@ class PrintDashboardUiTests(unittest.TestCase):
             'id="btnManifest"', 'id="btnTestSheet"',
             'id="printBleed"', 'id="printMarks"', 'id="printFooter"',
             'id="printProgress"', 'id="printInstructions"',
-            'id="idcPrintBanner"',
-            'id="idcKpis"', 'id="idcChartStatus"', 'id="idcChartDesigns"',
+            'id="idcKpis"', 'id="idcChartStatus"',
             'id="idcChartJobs"', 'id="idcRecentJobs"',
             "How to print", "እንዴት ማተም ይቻላል",
         ):
@@ -655,7 +574,8 @@ class PrintDocsTests(unittest.TestCase):
         cls.plan = rd("docs/ID_CARD_PRINT_SYSTEM_PLAN.md")
 
     def test_operations_runbook(self):
-        self.assertIn("### 8.5 Batch printing", self.ops)
+        self.assertIn("## 8. Batch printing", self.ops)
+        self.assertNotIn("ID card designs (multi-design system)", self.ops)
         for token in (
             "sql/111_id_card_print_jobs.sql",
             "Actual Size", "100%", "Margins: None", "Background graphics: ON",
@@ -670,9 +590,11 @@ class PrintDocsTests(unittest.TestCase):
         self.assertIn("id_card_print_jobs", self.db)
         self.assertIn("id_card_print_job_members", self.db)
         self.assertIn("id_card_printed_at", self.db)
-        # 110 files after this migration (001–111 with historical gaps);
-        # the count is cross-checked by test_documentation_source_facts.
-        self.assertIn("110 numbered migration files", self.db)
+        # 109 files after this migration (001–111 with historical gaps,
+        # migration 110 rolled back); cross-checked by
+        # test_documentation_source_facts.
+        self.assertIn("109 numbered migration files", self.db)
+        self.assertNotIn("110_id_card_designs", self.db)
 
     def test_plan_document_is_committed(self):
         for token in (

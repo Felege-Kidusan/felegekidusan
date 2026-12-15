@@ -3,8 +3,7 @@
  * FILE: /admin/backend/services/IdCardPrintSheet.php
  *
  * ID Card Printing System — ONE source of truth for sheet geometry
- * (docs/ID_CARD_PRINT_SYSTEM_PLAN.md §2.1) plus the pure per-design
- * distribution used by the Analytics tab.
+ * (docs/ID_CARD_PRINT_SYSTEM_PLAN.md §2.1).
  *
  * Why geometry lives here: the Print tab receives layout() as JSON at
  * page render, the API re-emits it (action=sheet_layout), and the tests
@@ -16,7 +15,7 @@
  *         = 173.7 × 280.0 mm
  *   margins = (PAGE − grid) / 2            = 18.15 × 8.5 mm
  *   (≥ the ~3 mm unprintable edge of inkjet printers; requires the
- *    "Margins: None" print setting — see OPERATIONS §8.5.)
+ *    "Margins: None" print setting — see OPERATIONS §8.)
  *   art box = trim grown by bleed on every side, centered on trim —
  *   a ±bleed cut drift never shows white.
  *
@@ -149,77 +148,5 @@ final class IdCardPrintSheet
             'footer_y' => 293.0,
             'slots' => $slots,
         ];
-    }
-
-    /* ================================================================
-     * ANALYTICS — per-design distribution (pure, no DB)
-     * ================================================================ */
-
-    /**
-     * Count eligible members per design using the EXACT resolver
-     * precedence (IdCardDesignService::resolve, decision D1):
-     *   position → honorary → category → default
-     *
-     * Pure on purpose: the API loads rules + mappings + member rows with
-     * three queries (no N+1) and this function proves the counting in
-     * unit tests against resolve() semantics.
-     *
-     * @param array<int,array<string,mixed>> $members rows with keys:
-     *        id, member_type, age_group, category_letter (precomputed
-     *        via MemberCategory::letterFor — keeps THIS pure of the
-     *        age-group normalization rules)
-     * @param array<int,array<string,int>> $positionRules ordered by
-     *        rule_id ASC: keys rule_id, position_id, design_id
-     * @param array<int,array<int>> $memberPositions member_id => position ids
-     * @param int|null $honoraryDesignId design of the FIRST honorary rule
-     * @param array<string,int> $categoryRules letter => design_id
-     * @param int|null $defaultDesignId active design with is_default = 1
-     * @return array<int,int> design_id => count; key 0 = unassigned
-     *         (no rule matched AND no default configured)
-     */
-    public static function distribute(
-        array $members,
-        array $positionRules,
-        array $memberPositions,
-        ?int $honoraryDesignId,
-        array $categoryRules,
-        ?int $defaultDesignId
-    ): array {
-        $counts = [];
-        foreach ($members as $member) {
-            $designId = 0;
-
-            // 1) POSITION — first matching rule in rule_id order wins.
-            $memberId = (int)($member['id'] ?? 0);
-            $positions = $memberPositions[$memberId] ?? [];
-            foreach ($positionRules as $rule) {
-                if (in_array((int)$rule['position_id'], $positions, true)) {
-                    $designId = (int)$rule['design_id'];
-                    break;
-                }
-            }
-
-            // 2) HONORARY — membership type beats category.
-            if ($designId === 0 && (string)($member['member_type'] ?? '') === 'honorary') {
-                $designId = $honoraryDesignId ?? 0;
-            }
-
-            // 3) CATEGORY — A/B/C letter (precomputed by the caller).
-            if ($designId === 0) {
-                $letter = (string)($member['category_letter'] ?? '');
-                if ($letter !== '' && isset($categoryRules[$letter])) {
-                    $designId = (int)$categoryRules[$letter];
-                }
-            }
-
-            // 4) DEFAULT — dashboard-chosen fallback.
-            if ($designId === 0) {
-                $designId = $defaultDesignId ?? 0;
-            }
-
-            $counts[$designId] = ($counts[$designId] ?? 0) + 1;
-        }
-        ksort($counts);
-        return $counts;
     }
 }

@@ -25,12 +25,9 @@
     /* ── state ─────────────────────────────────────────────────────── */
     var selection = new Map();     // member id -> {id, member_code, name}
     var layoutCache = null;        // geometry JSON (per bleed value)
-    var designsReady = false;
-    var readiness = null;
     var printList = null;
     var statsPromise = null;
     var chartStatus = null;
-    var chartDesigns = null;
     var chartJobs = null;
     var captureLibs = null;
     var activeTab = 'directory';
@@ -175,27 +172,6 @@
         if (name === 'analytics') loadStats(true);
     }
 
-    /* ── readiness gate ────────────────────────────────────────────── */
-    function applyReadiness(kpis) {
-        designsReady = !!(kpis && kpis.designs_ready && Number(kpis.designs_total) > 0);
-        readiness = kpis || null;
-        var banner = $('idcPrintBanner');
-        var gen = $('btnGeneratePackage');
-        if (banner) {
-            banner.classList.toggle('hidden', designsReady);
-            if (!designsReady && kpis) {
-                banner.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> '
-                    + 'Printing blocked — upload front AND back artwork for every design '
-                    + '(' + esc(kpis.designs_with_front) + '/' + esc(kpis.designs_total) + ' front, '
-                    + esc(kpis.designs_with_back) + '/' + esc(kpis.designs_total) + ' back). '
-                    + 'Super Admin → Branding → ID Card Designs · '
-                    + 'ማተም ይቆማል — ሥዕሎቹ እስኪያልቁ ይጠብቁ።';
-            }
-        }
-        if (gen) gen.disabled = !designsReady || selection.size === 0;
-        renderTray();
-    }
-
     function ensurePrintTab() {
         if (!printList) {
             var body = $('printMembersBody');
@@ -240,13 +216,8 @@
             });
             printList.reset();
         }
-        refreshDesignGate();
         renderTray();
         applySettingsInputs();
-    }
-
-    function refreshDesignGate() {
-        loadStats(false).then(function (d) { applyReadiness(d.kpis); }).catch(function () { /* banner keeps last state */ });
     }
 
     function debounce(fn, ms) {
@@ -329,7 +300,7 @@
         var gen = $('btnGeneratePackage');
         var mark = $('btnMarkPrinted');
         var man = $('btnManifest');
-        if (gen) gen.disabled = selection.size === 0 || !designsReady;
+        if (gen) gen.disabled = selection.size === 0;
         if (mark) mark.disabled = selection.size === 0;
         if (man) man.disabled = selection.size === 0;
     }
@@ -398,11 +369,6 @@
         ctx.drawImage(canvas, 0, 0);
         return m;
     }
-    function swapArtworkToLocal(doc) {
-        Array.prototype.forEach.call(doc.querySelectorAll('.id-design-art[data-local]'), function (img) {
-            img.setAttribute('src', img.getAttribute('data-local'));
-        });
-    }
     function captureSide(host, html) {
         host.innerHTML = html;
         var card = host.querySelector('.id-card-template');
@@ -415,7 +381,6 @@
             logging: false,
             width: 1011,
             height: 638,
-            onclone: function (clonedDoc) { swapArtworkToLocal(clonedDoc); }
         });
     }
 
@@ -506,7 +471,6 @@
     /* ── actions ───────────────────────────────────────────────────── */
     function generatePackage() {
         if (selection.size === 0) { toast('Select at least one member first.', 'warning'); return; }
-        if (!designsReady) { toast('Printing blocked — upload the remaining card artworks first.', 'error'); return; }
 
         var ids = Array.from(selection.keys());
         var s = readSettingsInputs();
@@ -706,7 +670,6 @@
         statsPromise = get('stats').then(function (d) {
             if (!d || d.status !== 'success') throw new Error((d && d.message) || 'Could not load statistics.');
             renderStats(d);
-            applyReadiness(d.kpis);
             return d;
         }).catch(function (e) {
             statsPromise = null;
@@ -732,9 +695,7 @@
                 kpiTile('fa-users', 'Eligible members', k.eligible, 'active + ID-card eligible', 'slate'),
                 kpiTile('fa-id-card', 'Cards generated', k.generated, 'ready to print', 'emerald'),
                 kpiTile('fa-print', 'Printed', k.printed, k.print_rate + '% of generated', 'blue'),
-                kpiTile('fa-calendar-xmark', 'Expired', k.expired, 'renew before printing', 'rose'),
-                kpiTile('fa-palette', 'Designs ready', (k.designs_with_front + k.designs_with_back) + '/' + (k.designs_total * 2),
-                    k.designs_ready ? 'front + back complete' : 'artwork missing', 'amber')
+                kpiTile('fa-calendar-xmark', 'Expired', k.expired, 'renew before printing', 'rose')
             ].join('');
         }
 
@@ -749,19 +710,6 @@
                 }]
             },
             options: { plugins: { legend: { position: 'bottom' } }, maintainAspectRatio: true }
-        });
-
-        chartDesigns = makeChart(chartDesigns, 'idcChartDesigns', {
-            type: 'bar',
-            data: {
-                labels: d.charts.designs.labels,
-                datasets: [{ label: 'Members', data: d.charts.designs.values, backgroundColor: '#6366f1' }]
-            },
-            options: {
-                plugins: { legend: { display: false } },
-                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
-                maintainAspectRatio: true
-            }
         });
 
         chartJobs = makeChart(chartJobs, 'idcChartJobs', {

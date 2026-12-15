@@ -216,32 +216,6 @@ if ($resolvedQrDisk !== null && $resolvedQrRel !== '') {
 // Map DB columns to Template variables
 $member['emergency_name'] = $member['guardian_name'] ?? '---';
 $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
-
-// ── ID Card Designs v2 ─────────────────────────────────────────────
-// Resolve this member's design for the render. No legacy fallback:
-// without a renderable design the page shows the bilingual
-// not-configured panel and every export stays locked.
-require_once __DIR__ . '/../backend/services/IdCardDesignService.php';
-require_once __DIR__ . '/id_card_design_renderer.php';
-$idDesignRow = \App\Services\IdCardDesignService::resolve($conn, $member);
-$idDesignReadiness = \App\Services\IdCardDesignService::readiness($conn);
-$idDesignFront = $idDesignRow !== null && trim((string)($idDesignRow['front_image_path'] ?? '')) !== '';
-$idPrintBlocked = $idDesignReadiness['available'] && !$idDesignReadiness['ready'];
-// No legacy fallback: when this member's card cannot be rendered (no
-// design assigned / front artwork missing / pre-migration) the page
-// shows the bilingual not-configured panel and exports stay locked.
-if (!$idDesignFront) {
-    $idPrintBlocked = true;
-}
-$idDesignCtx = [
-    'full_name' => $full_name,
-    'christian_name' => $christian_name,
-    'age' => (string)$age,
-    'issue_eth' => $issueDateEth,
-    'expiry_eth' => $expiryDateEth,
-    'config' => $CONFIG,
-    'layout' => $ID_CARD_LAYOUT,
-];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -291,20 +265,6 @@ $idDesignCtx = [
                     Active (Exp: <?php echo $expiryDateEth; ?>)
                 </div>
             <?php endif; ?>
-            <?php if ($idPrintBlocked): ?>
-                <div class="bg-amber-100 text-amber-800 px-3 py-1 rounded font-bold text-sm flex items-center gap-2" title="Super Admin → Branding → ID Card Designs">
-                    <span class="w-2 h-2 bg-amber-600 rounded-full animate-pulse"></span>
-                    <?php if (!$idDesignReadiness['available']): ?>
-                        Printing blocked: the ID card design system is being set up
-                    <?php elseif ($idDesignRow === null): ?>
-                        Printing blocked: no ID card design is assigned to this member yet
-                    <?php elseif (trim((string)($idDesignRow['front_image_path'] ?? '')) === ''): ?>
-                        Printing blocked: this member's design still needs its front artwork
-                    <?php else: ?>
-                        Printing blocked: artwork incomplete — <?php echo (int)$idDesignReadiness['with_front']; ?>/<?php echo (int)$idDesignReadiness['total']; ?> front, <?php echo (int)$idDesignReadiness['with_back']; ?>/<?php echo (int)$idDesignReadiness['total']; ?> back uploaded
-                    <?php endif; ?>
-                </div>
-            <?php endif; ?>
         </div>
         <div class="flex gap-2">
             <!-- RENEW BUTTON -->
@@ -317,9 +277,9 @@ $idDesignCtx = [
                     <i class="fa-solid fa-rotate"></i> Update Date
                 </button>
             </form>
-            <button onclick="downloadPNG('front')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front and back artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Front</button>
-            <button onclick="downloadPNG('back')" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front and back artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">PNG Back</button>
-            <button onclick="downloadPDF()" <?= $idPrintBlocked ? 'disabled title="Upload the remaining front and back artworks to unlock printing (Super Admin → Branding → ID Card Designs)"' : '' ?> class="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded shadow font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed">Download PDF</button>
+            <button onclick="downloadPNG('front')" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm">PNG Front</button>
+            <button onclick="downloadPNG('back')" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded shadow font-semibold text-sm">PNG Back</button>
+            <button onclick="downloadPDF()" class="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded shadow font-semibold text-sm">Download PDF</button>
         </div>
     </div>
 
@@ -328,24 +288,15 @@ $idDesignCtx = [
     <!-- PREVIEW AREA (What you see on screen) -->
     <div class="text-white font-bold mb-2">Card Preview (Front & Back)</div>
     <div class="preview-wrapper">
-        <!-- Design-mode card (artwork + aligned fields) when this member's
-             design has front artwork; otherwise the bilingual
-             not-configured panel (no legacy fallback). -->
-        <?php if ($idDesignFront): ?>
-            <?php include 'id_card_design_renderer.php'; ?>
-        <?php else: ?>
-            <?php echo idCardDesignNotReadyHtml('member'); ?>
-        <?php endif; ?>
+        <!-- We clone the layout here just for viewing -->
+        <?php include 'id_card_template_layout.php'; ?>
     </div>
 
 
     <!-- EXPORT AREA (Hidden off-screen, Full Size for High Quality) -->
     <div id="export-container">
-        <!-- This includes the exact same HTML but 100% scale; empty
-             when nothing renderable exists (exports are locked then). -->
-        <?php if ($idDesignFront): ?>
-            <?php include 'id_card_design_renderer.php'; ?>
-        <?php endif; ?>
+        <!-- This includes the exact same HTML but 100% scale -->
+        <?php include 'id_card_template_layout.php'; ?>
     </div>
 
     <script>
@@ -353,15 +304,6 @@ $idDesignCtx = [
         // member_code never reaches the script unescaped (SEC-01).
         const memberCode = <?= json_encode($filename, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         
-        // CDN artwork → local copy inside the html2canvas clone: the
-        // canvas must stay same-origin (useCORS/allowTaint:false), and
-        // the local file is the source of truth anyway.
-        function swapArtworkToLocal(doc) {
-            Array.prototype.forEach.call(doc.querySelectorAll('.id-design-art[data-local]'), function (img) {
-                img.setAttribute('src', img.getAttribute('data-local'));
-            });
-        }
-
         // Helper to get the correct element from the HIDDEN container
         function getExportElement(side) {
             const container = document.getElementById('export-container');
@@ -388,7 +330,6 @@ $idDesignCtx = [
                         container.style.left = '0';
                         container.style.top = '0';
                     }
-                    swapArtworkToLocal(clonedDoc);
                 }
             }).then(canvas => {
                 const link = document.createElement('a');
@@ -409,8 +350,7 @@ $idDesignCtx = [
             const backEl = getExportElement('back');
 
             try {
-                const opts = { scale: 2, useCORS: true, allowTaint: false, backgroundColor: "#f3e6c4", width: 1011, height: 638, logging: false,
-                    onclone: function (clonedDoc) { swapArtworkToLocal(clonedDoc); } };
+                const opts = { scale: 2, useCORS: true, allowTaint: false, backgroundColor: "#f3e6c4", width: 1011, height: 638, logging: false };
 
                 const frontCanvas = await html2canvas(frontEl, opts);
                 pdf.addImage(frontCanvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 85.6, 54);

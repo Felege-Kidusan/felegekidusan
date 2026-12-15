@@ -6,10 +6,8 @@ require_once __DIR__ . '/../backend/services/SecurityAuditService.php';
 require_once __DIR__ . '/../backend/services/IdentityCodeService.php';
 require_once __DIR__ . '/../backend/services/MemberCategory.php';
 require_once __DIR__ . '/../backend/services/MemberDirectoryService.php';
-require_once __DIR__ . '/../backend/services/IdCardDesignService.php';
 
 use App\Services\IdentityCodeService;
-use App\Services\IdCardDesignService;
 use App\Services\MemberCategory;
 use App\Services\MemberDirectoryService;
 use App\Services\SecurityAuditService;
@@ -111,18 +109,6 @@ try {
     $member = $statement->fetch(PDO::FETCH_ASSOC);
     if (!$member) {
         throw new DomainException('The member is not eligible for an ID card.');
-    }
-
-    // ID Card Designs v2 hard gate (D3): while any active design is missing
-    // front artwork NO card may be produced — thrown here, after eligibility
-    // but BEFORE any write, so the outer catch rolls back a write-free
-    // transaction and answers 422 with the actionable message. Both calls
-    // no-op pre-migration (feature detection), keeping legacy flow intact.
-    IdCardDesignService::assertReady($conn);
-    if (IdCardDesignService::tableExists($conn) && IdCardDesignService::resolve($conn, $member) === null) {
-        throw new DomainException(
-            'No ID card design matches this member — map a position, category rule, or set a default design.'
-        );
     }
 
     $memberCode = trim((string)($member['member_code'] ?? ''));
