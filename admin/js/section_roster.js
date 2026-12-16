@@ -222,7 +222,14 @@
     // class of failure, and matches what every other shared admin script
     // on these pages already does.
 
-    var API_URL = 'api_section_roster.php';
+    // ABSOLUTE path. This component mounts on /admin/dashboard.php (HR,
+    // Information) AND on /frontend/pages/mezmur_dept.php (Mezmur). A
+    // relative 'api_section_roster.php' resolves against the Mezmur page
+    // to /frontend/pages/api_section_roster.php — a 404 that surfaced as
+    // "Server returned an invalid response (HTTP 404)" — while HR worked.
+    // Absolute matches the idiom every other shared admin script uses
+    // (e.g. manage-members.js → '/admin/api_list_members.php').
+    var API_URL = '/admin/api_section_roster.php';
 
     function request(method, query, body) {
         var url = API_URL + (query ? '?' + query : '');
@@ -383,6 +390,12 @@
                     self.state.summary = d;
                     if (typeof d.may_move === 'boolean') self.state.mayMove = d.may_move;
                     self.renderBoard(d);
+                } else if (self.el.board) {
+                    // An API-level failure (expired session, forbidden,
+                    // feature off) must say so — a blank counts board with
+                    // no explanation reads as "the feature is broken".
+                    self.el.board.innerHTML = '<div class="fkss-empty">'
+                        + esc((d && d.message) || 'Could not load section counts.') + '</div>';
                 }
             })
             .catch(function (e) {
@@ -459,9 +472,11 @@
             + '&per_page=' + st.perPage;
 
         return this.url(q).then(function (d) {
-            if (d && d.status === 'error') {
-                // A search the engine cannot serve must say so — never
-                // silently degrade to a worse match.
+            if (d && d.status !== 'success') {
+                // ANY non-success (search refusal, expired session, …)
+                // must say so — never fall through to the "This section
+                // is empty." state, which would report a failure as a
+                // genuine lack of members.
                 st.busy = false;
                 if (self.el.list) {
                     self.el.list.innerHTML = '<div class="fkss-empty">'

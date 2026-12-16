@@ -784,6 +784,25 @@ class SharedSectionRosterTests(unittest.TestCase):
                          "the board must report a failure, not discard it")
         self.assertIn("Could not load section counts.", self.js)
 
+    def test_api_url_is_absolute_for_the_frontend_host_page(self):
+        """The Mezmur dashboard lives at /frontend/pages/mezmur_dept.php.
+        A relative 'api_section_roster.php' resolves against it to
+        /frontend/pages/api_section_roster.php — a 404 that surfaced as
+        "Server returned an invalid response (HTTP 404)" — while HR (served
+        from /admin/dashboard.php) worked. Address the endpoint absolutely."""
+        self.assertIn("var API_URL = '/admin/api_section_roster.php'", self.js)
+        self.assertNotIn("var API_URL = 'api_section_roster.php'", self.js)
+
+    def test_api_level_failures_are_surfaced_not_rendered_as_empty(self):
+        """status !== 'success' (session_expired, forbidden, feature off)
+        must show the server's message: the counts board must not stay
+        blank, and the list must never fall through to "This section is
+        empty." — that reports a failure as a genuine lack of members."""
+        self.assertIn("if (d && d.status !== 'success')", self.js)
+        self.assertGreaterEqual(self.js.count("Could not load section counts."), 2,
+                                "both the transport catch and the API-error "
+                                "branch must be able to explain themselves")
+
     def test_a_zero_total_still_shows_the_pager(self):
         """A blank pager made an empty/failed load look like a page with no
         controls at all."""
