@@ -297,6 +297,8 @@ if (!defined('ACCESS_CONTROL_LOADED')) {
             // ---- ID cards ----
             'view_id_card.php'     => ['super_admin', 'school_admin', 'hr_dept'],
             'generate_id_card.php' => ['super_admin', 'school_admin', 'hr_dept'],
+            // Batch print sheets + Analytics (docs/ID_CARD_PRINT_SYSTEM_PLAN.md).
+            'api_id_card_print.php' => ['super_admin', 'school_admin', 'hr_dept'],
             'preview.php'          => ['super_admin', 'school_admin'],
 
             // ---- Dashboards (also protected by dashboards/.htaccess) ----

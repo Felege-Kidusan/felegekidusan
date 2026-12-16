@@ -4,6 +4,8 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/libs/eth_date_helper.php';
 require_once __DIR__ . '/../backend/services/IdCardLayout.php';
+require_once __DIR__ . '/../backend/services/MemberPhotoMediaService.php';
+require_once __DIR__ . '/../backend/services/MemberAge.php';
 
 // SECURITY (IDOR fix): this page renders member PII (photo, name, phone,
 // address, guardian). It used to rely on nothing but obscurity — anyone
@@ -58,7 +60,9 @@ $DISPLAY['sig_admin_opacity'] = (int)$layout['sig_admin_opacity'];
 // --- ETHIOPIAN DATES ---
 $issueDateGregorian = $member['id_card_generated_at'] ?? date('Y-m-d');
 $issueDateEth = toEthiopianDate($issueDateGregorian);
-$expiryDateGregorian = date('Y-m-d', strtotime($issueDateGregorian . ' + 4 years'));
+// Expiry = issue + 4 years, single-sourced in eth_date_helper.php
+// (shared with member.php; id-card-directory.js mirrors the +4y rule).
+$expiryDateGregorian = idCardExpiryDate($issueDateGregorian)->format('Y-m-d');
 $expiryDateEth = toEthiopianDate($expiryDateGregorian);
 $isExpired = isExpired($member['id_card_generated_at']);
 
@@ -66,25 +70,10 @@ $isExpired = isExpired($member['id_card_generated_at']);
 $full_name = ($member['student_name'] ?? '') . ' ' . ($member['father_name'] ?? '') . ' ' . ($member['grandfather_name'] ?? '');
 $christian_name = !empty($member['baptismal_name']) ? $member['baptismal_name'] : '-----------';
 
-// Age Calculation
-// Calculate current Ethiopian year dynamically
-// Ethiopian new year (Meskerem 1) falls on Sep 11 (or Sep 12 in leap years)
-$gcYear = (int)date('Y');
-$gcMonth = (int)date('n');
-$gcDay = (int)date('j');
-// Before Sep 11, Ethiopian year = Gregorian year - 8; after Sep 11, it's Gregorian year - 7
-if ($gcMonth < 9 || ($gcMonth === 9 && $gcDay < 11)) {
-    $currentYearEth = $gcYear - 8;
-} else {
-    $currentYearEth = $gcYear - 7;
-}
-if (!empty($member['dob_ec_year'])) {
-    $age = $currentYearEth - $member['dob_ec_year'];
-} elseif (!empty($member['date_of_birth'])) {
-    $age = date('Y') - date('Y', strtotime($member['date_of_birth']));
-} else {
-    $age = '--';
-}
+// Age Calculation — single source: MemberAge::years (birthday-aware,
+// identical to the public verification page, so the printed age can
+// never disagree with the scanned age).
+$age = \App\Services\MemberAge::years($member) ?? '--';
 
 $filename = "ID_" . $member['member_code'];
 
@@ -104,6 +93,13 @@ $member['address'] = !empty($address_parts) ? implode(', ', $address_parts) : ($
 // So we need ../uploads/members/photos/...
 
 if (!empty($member['student_photo_path'])) {
+    // 0. R2 media CDN first when configured (backfill runs before deploy,
+    //    so every stored photo has an object under the same key).
+    $r2 = \App\Services\MemberPhotoMediaService::publicUrl($member['student_photo_path']);
+    if ($r2 !== '') {
+        $member['student_photo_path'] = $r2;
+        $p = '';
+    } else {
     // 1. Normalize: remove leading slash
     $p = ltrim($member['student_photo_path'], '/');
     
@@ -125,6 +121,7 @@ if (!empty($member['student_photo_path'])) {
     } else {
         // File missing — clear the path so template shows empty placeholder
         $member['student_photo_path'] = '';
+    }
     }
 }
 
@@ -303,7 +300,9 @@ $member['emergency_phone'] = $member['guardian_phone1'] ?? '---';
     </div>
 
     <script>
-        const memberCode = "<?php echo $filename; ?>";
+        // json_encode emits a safe, fully-quoted JS string literal —
+        // member_code never reaches the script unescaped (SEC-01).
+        const memberCode = <?= json_encode($filename, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         
         // Helper to get the correct element from the HIDDEN container
         function getExportElement(side) {

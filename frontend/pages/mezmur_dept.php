@@ -369,9 +369,9 @@ ob_start();
                             <div class="page-head-sub">Drafts are still being worked on. Submitted means the taker finished.</div>
                         </div>
                         <div class="page-head-actions">
-                            <label class="school-label visually-hidden" for="mzSubSection">Section</label>
-                            <select id="mzSubSection" class="school-input" aria-label="Filter by section" onchange="Mezmur.loadSubmissions()">
-                                <option value="">All sections</option>
+                            <label class="school-label visually-hidden" for="mzSubClass">Class</label>
+                            <select id="mzSubClass" class="school-input" aria-label="Filter by class" onchange="Mezmur.loadSubmissions()">
+                                <option value="">All classes</option>
                             </select>
                             <label class="school-label visually-hidden" for="mzSubFrom">From date</label>
                             <input id="mzSubFrom" class="school-input" type="date" aria-label="From date" onchange="Mezmur.loadSubmissions()">
@@ -401,7 +401,7 @@ ob_start();
                             <thead>
                                 <tr>
                                     <th>Date</th>
-                                    <th>Section</th>
+                                    <th>Class</th>
                                     <th>Taker</th>
                                     <th>Members</th>
                                     <th>Result</th>
@@ -434,10 +434,22 @@ ob_start();
                             <div class="page-head-sub" id="mzSheetMeta"></div>
                         </div>
                         <div class="page-head-actions">
-                            <select id="mzViewSection" class="school-input mz-view-select" aria-label="Section">
-                                <option value="">Select section…</option>
+                            <!-- Class-first (sql/109). The Unassigned bucket is a
+                                 real option here but never a classes row: it is
+                                 computed by the server, so a member with no class
+                                 still has a sheet to be inspected on. -->
+                            <select id="mzViewClass" class="school-input mz-view-select" aria-label="Class">
+                                <option value="">Select class…</option>
                             </select>
                             <button class="btn-secondary" onclick="Mezmur.viewSheet()"><i class="fa-solid fa-eye"></i> View</button>
+                            <!-- Legacy: section-era packets hold no class id and
+                                 cannot be re-derived (class_enrollments is
+                                 current-state only). They stay readable as the
+                                 history they are, in their own view. -->
+                            <select id="mzViewLegacySection" class="school-input mz-view-select" aria-label="Section (legacy history)" title="Attendance recorded before classes — kept as history, never rewritten">
+                                <option value="">Section history (legacy)…</option>
+                            </select>
+                            <button class="btn-secondary" onclick="Mezmur.viewLegacySheet()"><i class="fa-solid fa-archive"></i> View history</button>
                             <button class="btn-secondary" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
                             <button class="btn-secondary" onclick="Mezmur.closeSheet()"><i class="fa-solid fa-arrow-left"></i> Back</button>
                         </div>

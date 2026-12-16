@@ -113,6 +113,43 @@ location ~* ^/admin/uploads/.*\.ph(p[345]?|t|tml|ps|ar)?$     { deny all; }
 
 Student photos stay public by design (the legacy URL contract for browser/mobile compatibility); private documents and guardian photos are streamed only by the authenticated `/admin/member_file.php` controller. After configuring, verify with authenticated-negative probes: the denied URLs must 403/404 anonymously while a student photo still loads.
 
+### 2.5 Member photos on Cloudflare R2 (backfill before/after deploy)
+
+Member profile photos (student + guardian) are served from the R2 media
+bucket configured by the existing `MEZMUR_MEDIA_*` values in
+`.fkss_env.php` (see `env.example.php`); documents stay on local disk.
+The backfill script is additive and re-runnable: it HEAD-checks each
+object and uploads only what is missing, never overwrites, never deletes
+local files, and never touches the database. With `--renditions` it also
+ensures every photo has its Telegram-style square-crop WebP siblings
+`{stem}@160/320/640/1280.webp` (each HEAD-checked first, existing
+renditions never overwritten; generated from the local original, or from
+a temporary download of the original for photos that exist only on R2 —
+the temp file is removed by the service, the script itself never
+deletes anything).
+
+1. **Before the code deploy** (so no request maps a path to a missing
+   object): on the server, from the repository root —
+   `php scripts/backfill_member_photos_r2.php` (dry run) then
+   `php scripts/backfill_member_photos_r2.php --apply`
+   (`--limit=N` batches large sets; re-run until `uploaded=0`).
+2. **Deploy** the release (steps 1–7 above).
+3. **After the deploy**, run the script again — photos uploaded by the
+   old code between step 1 and the deploy are picked up; already-copied
+   objects are skipped.
+4. **Ladder renditions** (same deploy window): dry run with
+   `php scripts/backfill_member_photos_r2.php --renditions`, then
+   `php scripts/backfill_member_photos_r2.php --apply --renditions`
+   (re-runnable; `RENDITION FAIL` lines just mean that photo's ladder
+   step is missing and display falls back to the original — re-run to
+   retry). Run it before users notice letter/empty avatars: the ladder
+   is what list/detail screens request.
+
+If `MEZMUR_MEDIA_*` is not configured the script exits without doing
+anything and the whole photo pipeline keeps using local disk exactly as
+before (that is also the rollback: unset the constants, no code change
+needed — local files were never removed).
+
 ## 3. Rollback
 
 - **Code:** re-upload the files saved in step 4 and delete any files that were new in the release. Then repeat the verification in step 6.
@@ -217,3 +254,46 @@ Each question can be answered without changing anything. Most need production ac
 | Q-8 | How is the beta server updated? | Written description of the current procedure |
 | Q-9 | Does any caller outside `frontend/` use `backend/api/*`? | Web-server access logs, filtered by path |
 | Q-10 | Which MariaDB version runs in production? The last record is 11.4, from a 2026-10-02 schema dump (`sql/054_legacy_era_columns.sql` line 33) | The server version shown in phpMyAdmin |
+
+## 8. Batch printing — A4 PVC sheets (5 members per sheet)
+
+Print system plan: `docs/ID_CARD_PRINT_SYSTEM_PLAN.md`. Entry point: HR Dashboard →
+ID Cards → **Print** tab (roles: super_admin / school_admin / hr_dept). Data:
+`sql/111_id_card_print_jobs.sql` (`members.id_card_printed_at`, `id_card_print_jobs`,
+`id_card_print_job_members`). One A4 sheet = 5 members = 10 faces in a 2×5 grid —
+front left, **back printed mirrored**; after cutting, flip the right-hand (back) piece
+left-to-right onto its front and it lands exactly aligned (CR80: 85.6 × 54.0 mm).
+
+**Calibration (every new paper stock / printer):**
+
+1. Print tab → **Test sheet (calibration)** on plain paper. Measure the printed
+   100 mm ruler line: it must be exactly 100 mm, and every card frame must be
+   **85.6 mm** wide. If not, the dialog is scaling — fix step 2 before touching PVC.
+2. Print dialog: **A4 · Portrait · Scale 100% / Actual Size · Margins: None ·
+   Background graphics: ON** — never "Fit to page". Use the browser's own print
+   dialog (some system dialogs silently shrink to fit the printable area).
+3. Paper type **Photo / Thick**, quiet mode ON, print density −20 % if ink smears
+   (Epson L-series / inkjet PVC). Print **single-sided** on the coated side only.
+
+**The run:**
+
+1. Select members in the Print tab (selection persists across pages/searches) →
+   **Generate print package** → confirm → one PDF downloads and the members are
+   stamped printed (or **Mark selected as printed** for cards printed elsewhere).
+2. Dry **10–15 minutes** (inkjet PVC) — never stack wet sheets; let them cure
+   before laminating or boxing.
+3. Cut on the dashed trim lines (a guillotine beats scissors; cut all sheets the
+   same way first, then rotate). Each row = one member: front left, back right.
+4. Join: flip the **right (back) piece left-to-right** onto its front (mirror of a
+   mirror reads correctly), fold-mount or laminate (125 µ pouch — cut the card out
+   BEFORE pouching), round corners 3 mm, punch top-centre for lanyards.
+5. **Manifest CSV** maps member codes to sheet numbers; the PDF footer repeats
+   sheet n/N + codes so a loose sheet is never mixed up.
+
+**Troubleshooting:** white edge after cutting → increase bleed (Sheet settings,
+0/1/2 mm) and recut closer to the art edge; card too small/large → you are not at
+100% (re-run the test sheet); back upside-down or reversed → you re-printed the
+back without the mirror (always generate through the Print tab, never reprint a
+single side by hand); blurry QR → capture scale must stay at 1 (= 300 DPI), do not
+"improve" it in the dialog. Ethiopian script must render in the Ethiopic font —
+the dashboard loads `id_card.css` + Noto Sans Ethiopic for exactly this reason.
