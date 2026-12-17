@@ -44,10 +44,16 @@ def test_manual_admits_unfinished_domain_and_runtime_coverage():
         assert "COVERAGE.md" in body
 
 
-def test_mobile_update_manual_does_not_promise_unimplemented_resume():
+def test_mobile_update_manual_describes_implemented_resume_and_install_gates():
     body = (MANUAL / "APP_UPDATES.md").read_text(encoding="utf-8")
-    assert "failed mobile downloads restart from zero" in body.lower()
-    assert "does **not** guarantee saved-progress resume" in body
+    # Resume/retry/background are implemented (background_downloader +
+    # server Range/ETag): the manual must describe that truthfully and must
+    # not carry the pre-implementation restart-from-zero wording either.
+    assert "resumes from the last byte" in body.lower()
+    assert "restart from zero" not in body.lower()
+    assert "expect a full restart" not in body.lower()
+    assert "do not resume saved bytes" not in body.lower()
+    assert "does **not** guarantee saved-progress resume" not in body
     assert "Opening the installer does **not** establish" in body
     assert "signature/package conflict" in body
 

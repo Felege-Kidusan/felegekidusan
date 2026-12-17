@@ -5,6 +5,7 @@
  */
 
 require_once __DIR__ . '/../core/app_release.php';
+require_once __DIR__ . '/../core/http_range.php';
 require_once __DIR__ . '/../../../admin/backend/services/SyncInstanceService.php';
 require_once __DIR__ . '/../../../admin/backend/services/SubmissionService.php';
 
@@ -81,7 +82,13 @@ if ($method === 'GET' && ($action === 'config' || $action === '' || $action === 
 }
 
 if ($method === 'GET' && $action === 'download') {
-    if (isApiRateLimited('app_download', 8)) {
+    // Full downloads keep the tight 8/min budget. Range continuations are
+    // resume traffic from one stalled link and get their own higher bucket,
+    // so recovery after a drop can never trip the fresh-download limiter.
+    $rangeRequested = isset($_SERVER['HTTP_RANGE']) && trim((string) $_SERVER['HTTP_RANGE']) !== '';
+    if ($rangeRequested
+        ? isApiRateLimited('app_download_range', 60)
+        : isApiRateLimited('app_download', 8)) {
         err('Too many download attempts. Please wait a minute.', 429);
     }
     // P65: the app asks for its own architecture (?abi=arm64-v8a or
@@ -111,7 +118,27 @@ if ($method === 'GET' && $action === 'download') {
     // files, all verify correctly.
     $meta = fkssApkMeta($file);
 
-    // Record download event for telemetry
+    // Resume contract: single-range resolution (RFC 7233). The ETag above
+    // doubles as the resume validator — a release swap changes it atomically.
+    $range = fkssResolveByteRange(
+        (string) ($_SERVER['HTTP_RANGE'] ?? ''),
+        (string) ($_SERVER['HTTP_IF_RANGE'] ?? ''),
+        (int) $meta['size'],
+        (string) $meta['sha256']
+    );
+    if ($range['mode'] === 'unsatisfiable') {
+        http_response_code(416);
+        header('Accept-Ranges: bytes');
+        header('Content-Range: bytes */' . $meta['size']);
+        exit;
+    }
+    $isPartial = $range['mode'] === 'partial';
+
+    // Record download event for telemetry — full representations only: a
+    // 206 continuation is the same download event its first request already
+    // recorded (or deliberately did not), and resume storms must not inflate
+    // the ledger.
+    if (!$isPartial) {
     try {
         if (isset($conn) && $conn instanceof mysqli) {
             $ver = (string)($rel['latest_version'] ?? '1.0.0');
@@ -134,6 +161,7 @@ if ($method === 'GET' && $action === 'download') {
             }
         }
     } catch (Throwable) {}
+    }
 
     if (function_exists('session_write_close')) {
         @session_write_close();
@@ -141,12 +169,42 @@ if ($method === 'GET' && $action === 'download') {
     @set_time_limit(0);
     header('Content-Type: application/vnd.android.package-archive');
     header('Content-Disposition: attachment; filename="FKSS-' . $rel['latest_version'] . '-' . $abi . '.apk"');
-    header('Content-Length: ' . $meta['size']);
+    header('Accept-Ranges: bytes');
+    // ETag is the served file's SHA-256 (quoted per RFC 7233): a release
+    // swap changes it atomically, so a client's If-Range can never stitch
+    // bytes across two different releases.
+    header('ETag: "' . $meta['sha256'] . '"');
     header('X-Content-Type-Options: nosniff');
     header('Cache-Control: no-store');
     header('X-App-Version: ' . $rel['latest_version']);
     header('X-App-Build: ' . $rel['latest_build']);
     header('X-App-Sha256: ' . $meta['sha256']);
+    if ($isPartial) {
+        $start = (int) $range['start'];
+        $length = (int) $range['length'];
+        http_response_code(206);
+        header('Content-Range: bytes ' . $start . '-' . ($start + $length - 1) . '/' . $meta['size']);
+        header('Content-Length: ' . $length);
+        $handle = fopen($file, 'rb');
+        if ($handle === false || fseek($handle, $start) !== 0) {
+            if ($handle !== false) {
+                fclose($handle);
+            }
+            err('The stored update could not be read. Ask the administrator to re-upload it.', 500);
+        }
+        $remaining = $length;
+        while ($remaining > 0 && !feof($handle)) {
+            $chunk = fread($handle, min(8192, $remaining));
+            if ($chunk === false) {
+                break;
+            }
+            echo $chunk;
+            $remaining -= strlen($chunk);
+        }
+        fclose($handle);
+        exit;
+    }
+    header('Content-Length: ' . $meta['size']);
     readfile($file);
     exit;
 }
