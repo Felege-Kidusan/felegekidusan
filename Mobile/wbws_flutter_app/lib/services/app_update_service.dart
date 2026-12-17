@@ -475,11 +475,14 @@ class AppUpdateService extends ChangeNotifier {
         _downloadReleaseKey == keyOf(cfg)) {
       return; // already verified this release; install re-checks on demand
     }
+    // No downloadable release → nothing can be stored or swept, and this
+    // path must stay free of filesystem I/O (widget tests run check()
+    // inside FakeAsync, where real I/O futures never resolve).
+    if (!cfg.downloadAvailable) return;
     final slug = _fileSlugFor(cfg);
     final filename = 'fkss-$slug.apk';
     final taskId = 'fkss-update-$slug';
     await _transfer.discardStale(keepTaskId: taskId, keepFilename: filename);
-    if (!cfg.downloadAvailable) return;
     final abi = DeviceTierService.instance.info?.primaryAbi;
     final artifact = artifactFor(cfg, abi);
     final expectedSha = (artifact?.sha256 ?? '').trim().toLowerCase();
