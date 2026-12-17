@@ -484,7 +484,20 @@ jobs:
         run: git diff --exit-code -- pubspec.yaml pubspec.lock
 
       - name: Run the existing test suite
-        run: flutter test --reporter expanded
+        # TEMPORARY diagnostic: surface failures/hang tails as annotations
+        # (reverted once the hang is identified).
+        run: |
+          set -o pipefail
+          timeout --signal=INT 600 flutter test --reporter expanded 2>&1 | tee flutter-test.log || {
+            status=$?
+            {
+              echo "::error::flutter test status=$status"
+              grep -E '^\[E\]|Some tests failed|Test timed out|pumpAndSettle timed out|failed after' flutter-test.log | head -8
+              echo "::error::- log tail -"
+              tail -30 flutter-test.log
+            } | sed 's/^/::error::/' | head -55
+            exit $status
+          }
 
   acm-contracts:
     # S2. The ACM package (acm/src, SSMS\Acm) proves its PSR-4 mapping
