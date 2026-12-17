@@ -99,6 +99,6 @@ Domain, local and technical terms used in the FKSS code and documentation. Code 
 | **Build number** | The integer after `+` in a source/artifact version (for example `1.7.4+41`), used for update/compatibility checks (`X-App-Build`); source metadata does not prove publication or installation |
 | **Read cache / durable work** | Read caches can be refreshed; unsent outbox/draft payloads are durable private work with owner/scope and explicit recovery/discard rules. Do not call both “cache” when describing deletion |
 | **Local PIN / account password** | The 4–8 digit local app-lock PIN is separate from online account credentials and is not SQLite encryption |
-| **Upload resume / download retry** | Browser APK upload has its own part/receipt reconciliation. Current mobile APK download retries restart from zero; one capability does not imply the other |
+| **Upload resume / download retry** | Browser APK upload has its own part/receipt reconciliation. Mobile APK download resumes from the last byte (`background_downloader` + HTTP Range/ETag); one capability does not imply the other |
 | **Installer opened / installed** | Launching Android's package installer is not proof of successful installation; confirm the installed version independently |
 | **Observed / inferred state** | A monitor sees eligible server requests, not every unsent local row or future retry. Record unknown/ambiguous states instead of inventing success or zero pending work |

@@ -9,7 +9,7 @@
 - Review unsent work in Sync Center. Do not uninstall the app, clear its data or discard private work to solve an installation problem.
 - Have a usable connection, sufficient free storage and enough battery. Mobile data charges may apply.
 - Only install an administrator-approved FKSS release. An APK's existence or a download progress indicator is not evidence that it has passed verification or has been installed.
-- Keep FKSS open while downloading. This version does **not** guarantee saved-progress resume, automatic retry, background completion or continuation after process death.
+- You do not need to keep FKSS open while downloading: the transfer continues in the background, resumes from the last byte after a connection drop or process death, and a finished file stays available for installation after a restart.
 
 ## 2. Check for a release
 
@@ -38,12 +38,12 @@ The optional banner's **Dismiss update reminder** icon hides that release's remi
 
 1. Select **Download update**. If recovering from a failed transfer, the control is **Download again**.
 2. Watch the status and received/expected size. The progress display may be indeterminate if the total is unknown or while verification runs.
-3. Leave the app open. Navigating back to the same update page observes the shared operation rather than intentionally starting a second transfer. This is not durable resume after the process closes.
+3. You may leave the app open or close it. Navigating back to the same update page observes the shared operation rather than intentionally starting a second transfer; if the process closes, the next check resumes the same file instead of starting over.
 4. Wait for **Ready to install**. The service checks SHA-256 and the expected size when known. Missing verification information, incomplete/unreadable files and mismatches are failures, not installable success.
 
 If the server offers a different release during the transfer, the previous artifact is no longer accepted as the current update. The service stops/rejects the stale transfer; check again and download the latest release. Do not rename an old APK or use a partially downloaded file.
 
-**Retry behavior:** failed mobile downloads restart from zero. This is distinct from the web administrator's chunked upload recovery. There is no user-facing pause/resume control or promise of a queued automatic retry in this screen.
+**Retry behavior:** a failed or interrupted mobile download resumes from the last byte instead of restarting — the partial file is kept, and retrying (automatically with bounded attempts, or by tapping Download again) continues it. This is distinct from the web administrator's chunked upload recovery. There is no user-facing pause/resume control in this screen.
 
 ## 4. Install and verify
 
@@ -52,7 +52,7 @@ If the server offers a different release during the transfer, the previous artif
 3. Finish the system installer's confirmation. Android may close FKSS. Opening the installer does **not** establish that replacement succeeded.
 4. Reopen FKSS and check **Profile → Version** or the update screen's **Installed** value against the approved build. Follow the administrator's acceptance instructions.
 
-If installation was canceled, a still-valid verified file can remain ready in the same operation; select **Install update** again when appropriate. Process restarts, changed release metadata or a missing file can require a new download. Never uninstall merely because Android reports a signature/package conflict: the administrator must check signing compatibility and the risk to unsent work first.
+If installation was canceled, a still-valid verified file remains ready — including after an app restart — and **Install update** works without downloading again. Changed release metadata or a missing/corrupt file can require a new download. Never uninstall merely because Android reports a signature/package conflict: the administrator must check signing compatibility and the risk to unsent work first.
 
 ## 5. Control reference
 
@@ -63,7 +63,7 @@ If installation was canceled, a still-valid verified file can remain ready in th
 | **Dismiss update reminder** icon | Optional banner visible | Dismisses that banner reminder; Profile access remains |
 | **Check again** | Not downloading, opening installation or already checking | Refreshes server version/configuration information |
 | **Check for updates** | No offered update and not currently checking | Requests a check; does not download/install by itself |
-| **Download update** / **Download again** | A compatible offered artifact is downloadable and the operation is not busy/checking | Starts or restarts the transfer; retries do not resume saved bytes |
+| **Download update** / **Download again** | A compatible offered artifact is downloadable and the operation is not busy/checking | Starts the transfer, or continues a kept partial from the last byte |
 | **Install update** | Verified current file is ready and installer opening is not busy | Revalidates the file, checks install permission and requests Android installation |
 | Back navigation | Nonrequired detail screen | Leaves the page; it is not a cancel-transfer action. Required-update navigation is blocked |
 
@@ -73,7 +73,7 @@ Disabled controls prevent conflicting operations; do not interpret them as a com
 
 | Message or symptom | Safe response |
 |---|---|
-| Connection interrupted | Reconnect and use **Download again**; expect a full restart |
+| Connection interrupted | Reconnect and use **Download again**; the kept partial continues from the last byte |
 | Cannot save / insufficient storage | Free safe space without deleting FKSS private data, then retry |
 | Verification information missing | Ask the administrator to verify release metadata/artifact publication; do not bypass verification |
 | Incomplete, wrong-size or unverifiable file | Download again; persistent failures need administrator investigation |

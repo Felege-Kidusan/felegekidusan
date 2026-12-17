@@ -71,7 +71,7 @@ def test_deployment_boundary_preserves_beta_isolation_and_separate_authorization
 def test_release_guidance_preserves_signer_device_and_private_diagnostics_gates():
     release = text("Mobile/wbws_flutter_app/docs/RELEASE.md")
     for boundary in (
-        "DEPENDENCY NOT VERIFIED", "certificate continuity", "restart from zero",
+        "DEPENDENCY NOT VERIFIED", "certificate continuity", "resumes from the last byte",
         "not guaranteed free of personal or sensitive data", "authorized administrator",
         "installer launch", "separate owner authorization", "unsent work",
     ):

@@ -13,6 +13,12 @@ dependencies:
   
   # HTTP & API
   http: ^1.2.0
+  # P65 update downloads: WorkManager-backed transfer that survives
+  # backgrounding, connection loss and reboot, resuming from the last byte
+  # instead of restarting (the server pairs it with Range/ETag on
+  # /app/download). Pinned exactly — 9.6.0+ requires Flutter >=3.47 and CI
+  # runs 3.44.9.
+  background_downloader: 9.5.9
 
   # Open tappable links in messages (https:/mailto:/tel:) externally.
   # First-party Flutter plugin. P1 UX audit B1.

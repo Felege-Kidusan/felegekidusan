@@ -5,14 +5,15 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/config.dart';
 import '../utils/version.dart';
 import 'api_service.dart';
+import 'background_update_transfer.dart';
 import 'device_tier_service.dart';
 import 'telemetry_service.dart';
+import 'update_transfer.dart';
 
 /// P65 — metadata of one downloadable APK artifact
 /// (universal, arm64-v8a or armeabi-v7a).
@@ -130,25 +131,25 @@ class AppUpdateService extends ChangeNotifier {
   factory AppUpdateService() => _instance;
   AppUpdateService._internal({
     Future<ApiResponse> Function()? fetchConfig,
-    http.Client Function()? clientFactory,
+    UpdateTransfer? transfer,
     bool? android,
   })  : _fetchConfig = fetchConfig,
-        _clientFactory = clientFactory,
+        _transfer = transfer ?? BackgroundUpdateTransfer.instance,
         _android = android;
 
   @visibleForTesting
   factory AppUpdateService.forTesting({
     required Future<ApiResponse> Function() fetchConfig,
-    required http.Client Function() clientFactory,
+    required UpdateTransfer transfer,
   }) =>
       AppUpdateService._internal(
         fetchConfig: fetchConfig,
-        clientFactory: clientFactory,
+        transfer: transfer,
         android: true,
       );
 
   final Future<ApiResponse> Function()? _fetchConfig;
-  final http.Client Function()? _clientFactory;
+  final UpdateTransfer _transfer;
   final bool? _android;
   bool isChecking = false;
   bool checkFailed = false;
@@ -169,13 +170,22 @@ class AppUpdateService extends ChangeNotifier {
   Future<String>? _downloadFuture;
   Future<void>? _installFuture;
 
-  String? get releaseKey {
-    final value = config;
-    if (value == null) return null;
+  static String keyOf(AppRemoteConfig value) {
     final keys = value.apkArtifacts.keys.toList()..sort();
     return '${value.latestVersion}|${value.latestBuild}|${value.apkSha256}|'
         '${keys.map((key) => '$key:${value.apkArtifacts[key]!.sha256}').join('|')}';
   }
+
+  String? get releaseKey {
+    final value = config;
+    return value == null ? null : keyOf(value);
+  }
+
+  /// Stable per-release file/task identity: a new release gets a new
+  /// filename and taskId, so a stored file can never be mistaken for the
+  /// current release, and stale files are swept during reconciliation.
+  static String _fileSlugFor(AppRemoteConfig value) =>
+      sha256.convert(utf8.encode(keyOf(value))).toString().substring(0, 12);
 
   bool get hasVersionInformation =>
       config != null &&
@@ -269,6 +279,11 @@ class AppUpdateService extends ChangeNotifier {
   Future<void> _checkOnce() async {
     var succeeded = false;
     try {
+      try {
+        await _transfer.ensureStarted();
+      } catch (_) {
+        // Bookkeeping must never fail the check; the next download starts it.
+      }
       await _loadCapabilityCache();
       final res = await (_fetchConfig?.call() ??
           ApiService().get('/app/config', auth: false));
@@ -289,6 +304,11 @@ class AppUpdateService extends ChangeNotifier {
       );
       lastSuccessfulCheck = DateTime.now();
       succeeded = true;
+      try {
+        await _reconcileReadyDownload();
+      } catch (_) {
+        // Promoting a stored file must never fail the check itself.
+      }
     } catch (_) {
       // Stay on the current app if the check fails — do not lock teachers out.
     } finally {
@@ -395,8 +415,10 @@ class AppUpdateService extends ChangeNotifier {
   static bool _isSha256(String s) =>
       s.length == 64 && RegExp(r'^[0-9a-f]{64}$').hasMatch(s);
 
-  /// All entry points share one operation. Leaving a route does not cancel it.
-  /// This batch retries from zero; it does NOT claim durable/background resume.
+  /// All entry points share one operation. Leaving a route does not cancel
+  /// it: the transfer runs through [BackgroundUpdateTransfer], which keeps
+  /// going in the background and resumes from the last byte after an
+  /// interruption instead of restarting.
   Future<String> downloadApk({void Function(double p)? onProgress}) {
     final existing = _downloadFuture;
     if (existing != null) return existing;
@@ -435,6 +457,65 @@ class AppUpdateService extends ChangeNotifier {
     }
   }
 
+  /// After a successful check, promote a stored file that already matches
+  /// the current release to "Ready to install": a finished download stays
+  /// installable across app restarts and is never downloaded again (R1).
+  /// A stored file of an older release is swept, a partial of the current
+  /// release is kept for resume (R3), and a complete-length file that
+  /// fails verification is removed so the next attempt starts clean.
+  Future<void> _reconcileReadyDownload() async {
+    if (downloadPhase == AppDownloadPhase.downloading ||
+        downloadPhase == AppDownloadPhase.verifying ||
+        isOpeningInstaller) {
+      return;
+    }
+    final cfg = config;
+    if (cfg == null) return;
+    if (downloadPhase == AppDownloadPhase.ready &&
+        _downloadReleaseKey == keyOf(cfg)) {
+      return; // already verified this release; install re-checks on demand
+    }
+    final slug = _fileSlugFor(cfg);
+    final filename = 'fkss-$slug.apk';
+    final taskId = 'fkss-update-$slug';
+    await _transfer.discardStale(keepTaskId: taskId, keepFilename: filename);
+    if (!cfg.downloadAvailable) return;
+    final abi = DeviceTierService.instance.info?.primaryAbi;
+    final artifact = artifactFor(cfg, abi);
+    final expectedSha = (artifact?.sha256 ?? '').trim().toLowerCase();
+    if (!_isSha256(expectedSha)) return;
+    final path = await _transfer.storePath(filename: filename);
+    final file = File(path);
+    if (!await file.exists()) {
+      if (downloadPhase == AppDownloadPhase.ready) {
+        downloadPhase = AppDownloadPhase.idle;
+        _readyPath = null;
+        _readySha = null;
+        _readySize = null;
+      }
+      return;
+    }
+    final length = await file.length();
+    final expectedSize =
+        (artifact?.sizeBytes ?? 0) > 0 ? artifact!.sizeBytes : null;
+    if (expectedSize != null && length < expectedSize) {
+      return; // partial of the current release — kept so download resumes
+    }
+    try {
+      await _verifyFile(file, expectedSha, expectedSize);
+    } catch (_) {
+      try {
+        await file.delete();
+      } catch (_) {}
+      return;
+    }
+    _readyPath = path;
+    _readySha = expectedSha;
+    _readySize = length;
+    _downloadReleaseKey = keyOf(cfg);
+    downloadPhase = AppDownloadPhase.ready;
+  }
+
   Future<void> _verifyFile(File file, String expected, int? size) async {
     if (!await file.exists() || (size != null && await file.length() != size)) {
       throw const AppUpdateFailure(
@@ -450,54 +531,36 @@ class AppUpdateService extends ChangeNotifier {
 
   Future<String> _download(
       AppRemoteConfig snapshot, void Function(double)? onProgress) async {
-    File? file;
-    final client = _clientFactory?.call() ?? http.Client();
+    final slug = _fileSlugFor(snapshot);
+    final filename = 'fkss-$slug.apk';
+    final taskId = 'fkss-update-$slug';
+    var transferCompleted = false;
+    var lastNotification = DateTime.now();
     try {
-      final dir = await _channel.invokeMethod<String>('updateDir');
-      if (dir == null || dir.isEmpty) {
-        throw const AppUpdateFailure(
-            'Could not prepare the download folder. Try again.');
-      }
-      file = File('$dir/fkss.apk');
-      if (await file.exists()) await file.delete();
       final abi = DeviceTierService.instance.info?.primaryAbi;
       final artifact = artifactFor(snapshot, abi);
-      var uri = Uri.parse('${AppConfig.apiBaseUrl}/app/download');
-      if (abi != null && abi.isNotEmpty) {
-        uri = uri.replace(queryParameters: {'abi': abi});
-      }
-      final response = await client
-          .send(http.Request('GET', uri))
-          .timeout(const Duration(seconds: 45));
-      if (response.statusCode != 200) {
-        throw const AppUpdateFailure(
-            'The update could not be downloaded. Try again later.');
-      }
-      // Preserve served-artifact fallback, but never install without a digest.
-      final header =
-          (response.headers['x-app-sha256'] ?? '').trim().toLowerCase();
-      final expected = _isSha256(header) ? header : artifact?.sha256 ?? '';
-      if (!_isSha256(expected)) {
+      // Fail fast when the release carries no digest: a transfer that can
+      // never be verified must not start (in production apk_sha256 ships
+      // with every published artifact).
+      final artifactSha = (artifact?.sha256 ?? '').trim().toLowerCase();
+      if (!_isSha256(artifactSha)) {
         throw const AppUpdateFailure(
             'Update verification information is missing. Contact the administrator.');
       }
-      final expectedSize = response.contentLength ??
-          (artifact?.sha256 == expected && (artifact?.sizeBytes ?? 0) > 0
+      final path = await _transfer.storePath(filename: filename);
+      final abiQuery = (abi == null || abi.isEmpty) ? '' : '?abi=$abi';
+      _requireCurrentDownload();
+      final result = await _transfer.download(
+        taskId: taskId,
+        url: '${AppConfig.apiBaseUrl}/app/download$abiQuery',
+        filename: filename,
+        releaseKey: keyOf(snapshot),
+        shouldAbort: () => !downloadTargetsCurrentRelease,
+        onProgress: (received, total) {
+          receivedBytes = received;
+          totalBytes = (artifact?.sizeBytes ?? 0) > 0
               ? artifact!.sizeBytes
-              : null);
-      totalBytes = expectedSize ?? 0;
-      var lastNotification = DateTime.now();
-      final sink = await file.open(mode: FileMode.write);
-      try {
-        await for (final chunk
-            in response.stream.timeout(const Duration(seconds: 45))) {
-          _requireCurrentDownload();
-          receivedBytes += chunk.length;
-          if (expectedSize != null && receivedBytes > expectedSize) {
-            throw const AppUpdateFailure(
-                'The downloaded file has an unexpected size. Try again.');
-          }
-          await sink.writeFrom(chunk);
+              : (total > 0 ? total : receivedBytes);
           final p = downloadProgress ?? 0.0;
           _progress.add(p);
           onProgress?.call(p);
@@ -506,16 +569,24 @@ class AppUpdateService extends ChangeNotifier {
             lastNotification = now;
             notifyListeners();
           }
-        }
-      } finally {
-        await sink.close();
-      }
+        },
+      );
+      transferCompleted = true;
       _requireCurrentDownload();
       downloadPhase = AppDownloadPhase.verifying;
       notifyListeners();
+      final file = File(path);
+      // The served header wins: it describes the bytes actually delivered
+      // (a proxy or mirror may differ from the published digest).
+      final served = (result.servedSha256 ?? '').trim().toLowerCase();
+      final expected = _isSha256(served) ? served : artifactSha;
+      final expectedSize =
+          (expected == artifactSha && (artifact?.sizeBytes ?? 0) > 0)
+              ? artifact!.sizeBytes
+              : null;
       await _verifyFile(file, expected, expectedSize);
       _requireCurrentDownload();
-      _readyPath = file.path;
+      _readyPath = path;
       _readySha = expected;
       _readySize = await file.length();
       downloadPhase = AppDownloadPhase.ready;
@@ -528,23 +599,29 @@ class AppUpdateService extends ChangeNotifier {
           );
         } catch (_) {}
       }
-      return file.path;
+      return path;
     } catch (error) {
-      if (file != null) {
+      // A stale-release file and a completed-but-unverifiable file are
+      // never installable and must not linger. A failed transfer's partial
+      // stays on disk so the next attempt resumes instead of restarting.
+      final identityLost = !downloadTargetsCurrentRelease;
+      if (identityLost || transferCompleted) {
         try {
-          if (await file.exists()) await file.delete();
+          await _transfer.discard(taskId: taskId, filename: filename);
         } catch (_) {}
       }
       downloadPhase = AppDownloadPhase.failed;
-      downloadError = error is AppUpdateFailure
-          ? error.message
-          : error is FileSystemException
-              ? 'Could not save the update. Check free storage and try again.'
-              : 'Connection interrupted. Check your connection and download again.';
+      downloadError = identityLost
+          ? 'A different release is now available. Download the latest update.'
+          : error is AppUpdateFailure
+              ? error.message
+              : error is UpdateTransferException
+                  ? error.message
+                  : error is FileSystemException
+                      ? 'Could not save the update. Check free storage and try again.'
+                      : 'Connection interrupted. Check your connection and download again.';
       notifyListeners();
       throw AppUpdateFailure(downloadError!);
-    } finally {
-      client.close();
     }
   }
 

@@ -50,7 +50,7 @@ Perform this first on the authorized development target; use production only aft
 
 The paths are placeholders, not verified host locations. Confirm the target's private configuration, ownership, quota and fallback availability before publishing. Keep the universal artifact available for unknown/older client ABI requests; split download sizes vary by build.
 
-The super-admin release manager (`admin/api_app_release.php`) supports upload/preflight/chunk/status/finalization actions and writes release metadata. Its resumable **browser upload** is different from the app's **download**, whose retries restart from zero. Upload validation now requires matching ELF identity headers for both Flutter core libraries in each required ABI: universal requires ARM32, ARM64 and x86_64; per-device slots require their named ABI. This is not backend signature/minSDK or full-library verification. Existing hosted files are not automatically revalidated; run the actual-artifact gate on them before authorized republication. See [synthetic upload acceptance](../../../tests/e2e/README.md).
+The super-admin release manager (`admin/api_app_release.php`) supports upload/preflight/chunk/status/finalization actions and writes release metadata. Its resumable **browser upload** is different from the app's **download**, which resumes from the last byte (`background_downloader` + HTTP Range/ETag on `/app/download`). Upload validation now requires matching ELF identity headers for both Flutter core libraries in each required ABI: universal requires ARM32, ARM64 and x86_64; per-device slots require their named ABI. This is not backend signature/minSDK or full-library verification. Existing hosted files are not automatically revalidated; run the actual-artifact gate on them before authorized republication. See [synthetic upload acceptance](../../../tests/e2e/README.md).
 
 Set `latest_version` and `latest_build` to the exact built APK's identity, corroborated by the version-sync test and artifact inspection. Advertising a higher build than the hosted APK can create repeated update prompts after installation. Preserve the publication manifest and compare artifact SHA-256/size with the served selected artifact.
 
@@ -104,7 +104,7 @@ See [account/device instructions](../../../docs/user_manual/ACCOUNT_AND_DEVICE.m
 - [ ] Actual signing certificate matches the intended upgrade path; keys backed up privately.
 - [ ] Universal and selected split artifacts, size and SHA-256 match the publication manifest.
 - [ ] Update metadata and minimum/force policy reviewed independently of upload success.
-- [ ] Optional/required update, denial/cancellation, low storage, interrupted network, restart-from-zero, ABI fallback and re-verification tested on supported phones.
+- [ ] Optional/required update, denial/cancellation, low storage, interrupted network (the download resumes, it does not restart), ABI fallback and re-verification tested on supported phones.
 - [ ] Installer launch distinguished from successful installation; installed version independently confirmed.
 - [ ] App lock, same-account offline recovery and unsent-work protection retained.
 - [ ] Accessibility/large-text/TalkBack and relevant class-day acceptance recorded; open failures not hidden.

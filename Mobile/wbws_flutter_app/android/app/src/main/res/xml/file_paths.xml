@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <!-- Legacy location (pre-P65): partials used to land in the evictable
+         cache. Kept so any old file can still be installed if present. -->
     <cache-path name="updates" path="updates/" />
+    <!-- P65: the resumed update store lives in the app-support directory
+         (applicationSupport/updates), which survives cache sweeps and
+         app restarts — install-only retry without a re-download. -->
+    <files-path name="updates_files" path="updates/" />
 </paths>
