@@ -159,7 +159,7 @@ class BackgroundUpdateTransfer implements UpdateTransfer {
   }) async {
     // Other releases' tracked tasks (same group, different release id).
     try {
-      final tasks = await bd.FileDownloader().allTasks(_group);
+      final tasks = await bd.FileDownloader().allTasks(group: _group);
       for (final task in tasks) {
         if (task.taskId != keepTaskId) {
           unawaited(bd.FileDownloader().cancelTaskWithId(task.taskId));
