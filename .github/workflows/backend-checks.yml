@@ -484,30 +484,7 @@ jobs:
         run: git diff --exit-code -- pubspec.yaml pubspec.lock
 
       - name: Run the existing test suite
-        # TEMPORARY diagnostic: run the changed suites in isolation, bound
-        # each, and surface log tails as annotations (reverted after fix).
-        run: |
-          set -o pipefail
-          echo "::error::phase: workflow start"
-          timeout 300 flutter test test/app_update_workflow_test.dart --reporter expanded > w.log 2>&1 || true
-          echo "::error::phase: ui start"
-          timeout 240 flutter test test/app_updates_ui_test.dart --reporter expanded > u.log 2>&1 || true
-          echo "::error::phase: rest start"
-          timeout 300 flutter test $(ls test/*_test.dart | grep -v -e app_update_workflow -e app_updates_ui) --reporter expanded > r.log 2>&1 || true
-          python3 - <<'PY'
-          from pathlib import Path
-          def emit(title, path):
-              p = Path(path)
-              lines = p.read_text(errors='replace').splitlines() if p.exists() else ['<missing log>']
-              tail = lines[-12:] if lines else ['<empty log>']
-              msg = f"{title} lines={len(lines)} :: " + " | ".join(tail)
-              enc = msg.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print(f"::error::{enc}")
-          emit('WORKFLOW', 'w.log')
-          emit('UI', 'u.log')
-          emit('REST', 'r.log')
-          PY
-          grep -q "All tests passed" w.log && grep -q "All tests passed" u.log && grep -q "All tests passed" r.log
+        run: flutter test --reporter expanded
 
   acm-contracts:
     # S2. The ACM package (acm/src, SSMS\Acm) proves its PSR-4 mapping
