@@ -1,7 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fkss_app/screens/update/app_updates_tile.dart';
@@ -12,8 +12,19 @@ import 'package:fkss_app/services/app_update_service.dart';
 import 'package:fkss_app/utils/config.dart';
 import 'package:fkss_app/utils/theme.dart';
 
+import 'support/fake_update_transfer.dart';
+
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  late Directory directory;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    directory = await Directory.systemTemp.createTemp('fkss-ui-test-');
+  });
+
+  tearDown(() async {
+    await directory.delete(recursive: true);
+  });
 
   Map<String, dynamic> config(
           {int build = 900, bool required = false, bool current = false}) =>
@@ -28,7 +39,9 @@ void main() {
   AppUpdateService service(Future<ApiResponse> Function() fetch) =>
       AppUpdateService.forTesting(
         fetchConfig: fetch,
-        clientFactory: () => MockClient((_) async => http.Response('', 503)),
+        // download_available is false in these configs, so the fake's
+        // store is only ever listed, never written.
+        transfer: FakeUpdateTransfer(directory),
       );
 
   Widget home(AppUpdateService svc) => MaterialApp(

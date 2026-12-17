@@ -4,13 +4,14 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fkss_app/services/api_service.dart';
 import 'package:fkss_app/services/app_update_service.dart';
+import 'package:fkss_app/services/update_transfer.dart';
 import 'package:fkss_app/utils/config.dart';
+
+import 'support/fake_update_transfer.dart';
 
 const updater = MethodChannel('fkss.app/updater');
 final payload = List<int>.generate(1024, (i) => i % 251);
@@ -45,8 +46,6 @@ void main() {
         .setMockMethodCallHandler(updater, (call) async {
       nativeCalls.add(call.method);
       switch (call.method) {
-        case 'updateDir':
-          return directory.path;
         case 'canRequestPackageInstalls':
           return true;
         case 'installApk':
@@ -66,18 +65,19 @@ void main() {
 
   AppUpdateService service({
     Future<ApiResponse> Function()? fetch,
-    http.Client Function()? client,
+    UpdateTransfer? transfer,
   }) =>
       AppUpdateService.forTesting(
         fetchConfig:
             fetch ?? () async => ApiResponse(success: true, data: metadata()),
-        clientFactory: client ??
-            () => MockClient((_) async => http.Response.bytes(
-                  payload,
-                  200,
-                  headers: {'x-app-sha256': digest},
-                )),
+        transfer: transfer ??
+            FakeUpdateTransfer(directory,
+                payload: payload, servedSha256: digest),
       );
+
+  /// Default happy-path fake: writes [payload], reports [digest].
+  FakeUpdateTransfer happyTransfer() =>
+      FakeUpdateTransfer(directory, payload: payload, servedSha256: digest);
 
   test('unknown is not up to date; successful current check is', () async {
     final svc = service(
@@ -147,22 +147,15 @@ void main() {
 
   test('two entry points share one download and do not launch installer',
       () async {
-    final response = Completer<http.Response>();
-    var requests = 0;
-    final svc = service(
-        client: () => MockClient((_) {
-              requests++;
-              return response.future;
-            }));
+    final fake = happyTransfer();
+    final svc = service(transfer: fake);
     await svc.check();
     final first = svc.downloadApk();
     final second = svc.downloadApk();
     expect(identical(first, second), isTrue);
     expect(svc.downloadPhase, AppDownloadPhase.downloading);
-    response.complete(
-        http.Response.bytes(payload, 200, headers: {'x-app-sha256': digest}));
     final path = await first;
-    expect(requests, 1);
+    expect(fake.downloadCalls, 1);
     expect(await File(path).readAsBytes(), payload);
     expect(svc.hasReadyDownload, isTrue);
     expect(svc.downloadProgress, 1.0);
@@ -175,16 +168,18 @@ void main() {
 
   test('missing and wrong digests never produce a ready APK', () async {
     for (final sha in ['', '0' * 64]) {
+      final fake = FakeUpdateTransfer(directory, payload: payload);
       final svc = service(
         fetch: () async => ApiResponse(success: true, data: metadata(sha: sha)),
-        client: () =>
-            MockClient((_) async => http.Response.bytes(payload, 200)),
+        transfer: fake,
       );
       await svc.check();
       await expectLater(svc.downloadApk(), throwsA(isA<AppUpdateFailure>()));
       expect(svc.hasReadyDownload, isFalse);
       expect(svc.downloadPhase, AppDownloadPhase.failed);
-      expect(await File('${directory.path}/fkss.apk').exists(), isFalse);
+      // '' fails before any transfer starts; a wrong digest's complete
+      // file is deleted after verification fails.
+      expect(await fake.storedFiles(), isEmpty);
     }
   });
 
@@ -195,6 +190,7 @@ void main() {
         ...metadata(sha: '0' * 64),
         'apk_size_bytes': 7,
       }),
+      transfer: happyTransfer(),
     );
     await svc.check();
     await svc.downloadApk();
@@ -204,14 +200,18 @@ void main() {
 
   test('transport exception is safe and retry is explicit restart', () async {
     var fail = true;
-    final svc = service(
-        client: () => MockClient((_) async {
-              if (fail) {
-                throw const SocketException('https://secret.invalid/token');
-              }
-              return http.Response.bytes(payload, 200,
-                  headers: {'x-app-sha256': digest});
-            }));
+    final fake = happyTransfer()
+      ..onDownload = (ctx) async {
+        if (fail) {
+          throw const SocketException('https://secret.invalid/token');
+        }
+        final file = File(await ctx.fake.storePath(filename: ctx.filename));
+        await file.writeAsBytes(payload, flush: true);
+        ctx.onProgress?.call(payload.length, payload.length);
+        if (ctx.shouldAbort()) throw StateError('aborted by release change');
+        return UpdateTransferResult(servedSha256: digest);
+      };
+    final svc = service(transfer: fake);
     await svc.check();
     await expectLater(svc.downloadApk(), throwsA(isA<AppUpdateFailure>()));
     expect(svc.downloadError, contains('download again'));
@@ -251,19 +251,18 @@ void main() {
   test('permission is rechecked, not assumed granted after settings opens',
       () async {
     var permitted = false;
+    final fake = happyTransfer();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(updater, (call) async {
       nativeCalls.add(call.method);
       switch (call.method) {
-        case 'updateDir':
-          return directory.path;
         case 'canRequestPackageInstalls':
           return permitted;
         default:
           return true;
       }
     });
-    final svc = service();
+    final svc = service(transfer: fake);
     await svc.check();
     await svc.downloadApk();
     await svc.installReadyApk();
@@ -273,16 +272,27 @@ void main() {
     permitted = true;
     await svc.installReadyApk();
     expect(nativeCalls, contains('installApk'));
+    // The install-only retry never redownloads (R1 within a session).
+    expect(fake.downloadCalls, 1);
   });
 
   test('release change during transfer retains identity and rejects old bytes',
       () async {
     var build = 900;
-    final response = Completer<http.Response>();
+    final gate = Completer<void>();
+    final fake = happyTransfer()
+      ..onDownload = (ctx) async {
+        await gate.future;
+        final file = File(await ctx.fake.storePath(filename: ctx.filename));
+        await file.writeAsBytes(payload, flush: true);
+        ctx.onProgress?.call(payload.length, payload.length);
+        if (ctx.shouldAbort()) throw StateError('aborted by release change');
+        return UpdateTransferResult(servedSha256: digest);
+      };
     final svc = service(
       fetch: () async =>
           ApiResponse(success: true, data: metadata(build: build)),
-      client: () => MockClient((_) => response.future),
+      transfer: fake,
     );
     await svc.check();
     final downloading = svc.downloadApk();
@@ -292,12 +302,11 @@ void main() {
     expect(svc.config!.latestBuild, 901);
     expect(svc.downloadTargetsCurrentRelease, isFalse);
     final rejected = expectLater(downloading, throwsA(isA<AppUpdateFailure>()));
-    response.complete(
-        http.Response.bytes(payload, 200, headers: {'x-app-sha256': digest}));
+    gate.complete();
     await rejected;
     expect(svc.hasReadyDownload, isFalse);
     expect(svc.downloadError, contains('different release'));
-    expect(await directory.list().toList(), isEmpty);
+    expect(await fake.storedFiles(), isEmpty);
   });
 
   test('opening settings failure retains the verified APK', () async {
@@ -315,14 +324,25 @@ void main() {
         contains('Could not open Android install settings'));
   });
 
-  test('connection closing after bytes arrive leaves no installable partial',
+  test('a dropped connection keeps a resumable partial, never installable',
       () async {
-    final svc = service(client: () => BrokenDownloadClient());
+    // R3: unlike the pre-P65 client (which deleted the partial), the
+    // failed transfer's bytes stay on disk for the next attempt to
+    // resume — but they can never reach the installer.
+    final fake = happyTransfer()
+      ..onDownload = (ctx) async {
+        final file = File(await ctx.fake.storePath(filename: ctx.filename));
+        await file.writeAsBytes(payload.sublist(0, 10), flush: true);
+        ctx.onProgress?.call(10, payload.length);
+        throw const SocketException('connection closed with private diagnostic');
+      };
+    final svc = service(transfer: fake);
     await svc.check();
     await expectLater(svc.downloadApk(), throwsA(isA<AppUpdateFailure>()));
     expect(svc.hasReadyDownload, isFalse);
     expect(svc.downloadError, contains('Connection interrupted'));
-    expect(await directory.list().toList(), isEmpty);
+    expect(await fake.storedFiles(), isNotEmpty);
+    expect(svc.downloadPhase, AppDownloadPhase.failed);
   });
 
   test('malformed version metadata is not shown as up to date', () async {
@@ -333,13 +353,23 @@ void main() {
     expect(svc.statusLabel, 'Version information unavailable');
   });
 
-  test('truncated response is rejected and partial file removed', () async {
-    final svc = service(client: () => TruncatedDownloadClient());
+  test('truncated transfer is rejected and its partial removed', () async {
+    // The transfer reports completion but delivered fewer bytes than the
+    // release promises: verification fails, so the unverifiable file is
+    // deleted (never installable) and the attempt is marked failed.
+    final fake = happyTransfer()
+      ..onDownload = (ctx) async {
+        final file = File(await ctx.fake.storePath(filename: ctx.filename));
+        await file.writeAsBytes(payload.sublist(0, 10), flush: true);
+        ctx.onProgress?.call(10, payload.length);
+        return UpdateTransferResult(servedSha256: digest);
+      };
+    final svc = service(transfer: fake);
     await svc.check();
     await expectLater(svc.downloadApk(), throwsA(isA<AppUpdateFailure>()));
     expect(svc.hasReadyDownload, isFalse);
     expect(svc.downloadPhase, AppDownloadPhase.failed);
-    expect(await File('${directory.path}/fkss.apk').exists(), isFalse);
+    expect(await fake.storedFiles(), isEmpty);
   });
 
   test('permission-channel failure is not treated as permission granted',
@@ -353,23 +383,37 @@ void main() {
     });
     expect(await service().canRequestPackageInstalls(), isFalse);
   });
-}
 
-class TruncatedDownloadClient extends http.BaseClient {
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
-      http.StreamedResponse(Stream.value(payload.sublist(0, 10)), 200,
-          contentLength: payload.length, headers: {'x-app-sha256': digest});
-}
+  test('a completed download is ready after restart without redownloading',
+      () async {
+    // R1 headline: finished download + failed/deferred install must not
+    // cost a second download — a fresh service over the same store finds
+    // the verified file and goes straight to "Ready to install".
+    final fake = happyTransfer();
+    final svc = service(transfer: fake);
+    await svc.check();
+    await svc.downloadApk();
+    expect(svc.hasReadyDownload, isTrue);
+    expect(fake.downloadCalls, 1);
 
-class BrokenDownloadClient extends http.BaseClient {
-  Stream<List<int>> chunks() async* {
-    yield payload.sublist(0, 10);
-    throw const SocketException('connection closed with private diagnostic');
-  }
+    final restarted = service(transfer: fake);
+    await restarted.check();
+    expect(restarted.hasReadyDownload, isTrue);
+    expect(restarted.statusLabel, 'Ready to install');
+    expect(fake.downloadCalls, 1); // no re-download across the restart
+    await restarted.installReadyApk();
+    expect(nativeCalls.where((c) => c == 'installApk').length, 1);
+    expect(restarted.hasReadyDownload, isTrue);
+  });
 
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
-      http.StreamedResponse(chunks(), 200,
-          contentLength: payload.length, headers: {'x-app-sha256': digest});
+  test('stored files of other releases are swept on check', () async {
+    final fake = happyTransfer();
+    await File('${directory.path}/fkss-deadbeef0000.apk')
+        .writeAsBytes(payload);
+    final svc = service(transfer: fake);
+    await svc.check();
+    expect(await fake.storedFiles(),
+        isNot(contains('fkss-deadbeef0000.apk')));
+    expect(fake.discarded, contains('fkss-deadbeef0000.apk'));
+  });
 }
